@@ -965,6 +965,7 @@ export const languageEnglish = {
     sharedReload: "Load server copy",
     sharedReloadConfirm: "Discard this device’s unsaved changes and load the server copy?",
     sharedSaveOffline: "Could not sync. Retrying… Keep this page open.",
+    nodeTransferPaused: "Waiting for the server’s request limit to reset. Transfers will resume automatically.",
     setNodePassword: "Set a private server password. Use the same password on your other devices. This is not your Risu account password.",
     nodeSetupLinkRequired: "This server has no password yet. Open the setup link printed in the server log (it contains #setup=...) to set one.",
     inputNodePassword: "Enter your private server password, not your Risu account password.",

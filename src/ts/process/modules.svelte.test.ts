@@ -3,6 +3,7 @@ import { get, writable } from 'svelte/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { moduleBackgroundEmbedding, ReloadGUIPointer } from '../stores.svelte'
 import { getModuleAssets, getModules, importLegacyModule, moduleUpdate, readModule, type RisuModule } from './modules'
+import { NodeTransferError } from '../network/nodeTransfers'
 
 const state = vi.hoisted(() => ({
     db: { modules: [] as RisuModule[], enabledModules: [] as string[] },
@@ -137,6 +138,22 @@ describe('legacy module framing', () => {
             ['music', 'assets/saved.mp3', 'theme.mp3']
         ])
         expect(state.saveAsset.mock.calls.at(-1)[0]).toEqual(webp)
+    })
+
+    it('does not retry an exhausted server limit or publish a partial module', async () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const module = scene('')
+            module.assets.push(['audio', '', 'mp3'])
+            state.saveAsset.mockRejectedValueOnce(new NodeTransferError('HTTP: 429'))
+            const file = new File([pack(module, webp, Buffer.from('music'))], 'large.risum')
+            expect(await importLegacyModule(file)).toBe(false)
+            expect(db.modules).toEqual([])
+            expect(state.alertError).toHaveBeenCalledWith('HTTP: 429')
+            expect(state.sleep).not.toHaveBeenCalled()
+        } finally {
+            log.mockRestore()
+        }
     })
 
     it('accepts embedded modules without assets', async () => {

@@ -7,6 +7,7 @@ import { v4 as uuidv4, v4 } from 'uuid';
 import { changeChar, characterFormatUpdate } from "./characters"
 import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, LocalWriter, openURL, readImage, saveAsset, VirtualWriter } from "./globalApi.svelte"
 import { isTauri, isNodeServer, isSharedServer } from "src/ts/platform"
+import { nodeTransfers } from "./network/nodeTransfers"
 import { compressImage, getImageType } from "./media"
 import { DBState, SettingsMenuIndex, ShowRealmFrameStore, selectedCharID, settingsOpen } from "./stores.svelte"
 import { hasher } from "./parser/parser.svelte"
@@ -392,13 +393,18 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     
 }
 
-async function fetchRealmInfo(realmPath: string): Promise<hubType> {
-    const res = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmPath)}`)
-    if(res.status !== 200){
-        throw new Error(await res.text())
-    }
+// Node's hub proxy and storage spend the same request budget. Never replay
+// submissions, reports, account actions or paid model requests.
+async function readHub<T>(path: string, consume: (response: Response) => Promise<T>, headers?: HeadersInit) {
+    const send = () => fetch(hubURL + path, { headers })
+    return isNodeServer ? nodeTransfers.run(send, consume) : consume(await send())
+}
 
-    return await res.json()
+async function fetchRealmInfo(realmPath: string): Promise<hubType> {
+    return readHub(`/hub/info/${encodeURIComponent(realmPath)}`, async res => {
+        if (res.status !== 200) throw new Error(await res.text())
+        return res.json()
+    })
 }
 
 function canAccessRealmCreator(creator?: string): boolean {
@@ -1832,15 +1838,11 @@ export async function getRisuHub(arg:{
     try {
         const stringArg = `search==${arg.search} __shared&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==${(!isNodeServer && !isTauri) ? 'web' : 'other'}`
 
-        const da = await fetch(hubURL + '/realm/' + encodeURIComponent(stringArg) + "?cache=30", {
-            headers: {
+        const jso = await readHub('/realm/' + encodeURIComponent(stringArg) + "?cache=30",
+            async res => res.status === 200 ? res.json() : null, {
                 "x-risuai-info": appVer + ';' + (isNodeServer ? 'node' : (isTauri ? 'tauri' : 'web'))
-            }
-        })
-        if(da.status !== 200){
-            return null
-        }
-        const jso = await da.json()
+            })
+        if (!jso) return null
         const cards:hubType[] = Array.isArray(jso) ? jso : jso.cards
         if(!isNodeServer && !Array.isArray(jso)){
             hubAdditionalHTML = jso.additionalHTML || hubAdditionalHTML
@@ -1921,11 +1923,10 @@ export async function downloadRisuHub(id:string, arg:{
 }
 
 export async function getHubResources(id:string) {
-    const res = await fetch(`${hubURL}/resource/${encodeURIComponent(id)}`)
-    if(res.status !== 200){
-        throw (await res.text())
-    }
-    return Buffer.from(await (res).arrayBuffer())
+    return readHub(`/resource/${encodeURIComponent(id)}`, async res => {
+        if (res.status !== 200) throw new Error(await res.text())
+        return Buffer.from(await res.arrayBuffer())
+    })
 }
 
 export function isCharacterHasAssets(char:character|groupChat){

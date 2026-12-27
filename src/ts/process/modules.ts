@@ -12,6 +12,8 @@ import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } f
 import {get} from "svelte/store"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
 import { exportCharacterCard, importCharacterProcess } from "../characterCards"
+import { isNodeServer } from "../platform"
+import { maxNodeTransfers, NodeTransferError } from "../network/nodeTransfers"
 
 export interface MCPModule{
     url: string
@@ -171,7 +173,7 @@ export async function readModule(source:Buffer|File, arg:{
         throw new Error("Invalid module data")
     }
 
-    const maxConcurrentAssetSaves = 10
+    const maxConcurrentAssetSaves = isNodeServer ? maxNodeTransfers : 10
     const retryDelayMs = 5000
     const maxRetries = 3
     const totalAssets = module.assets?.length ?? 0
@@ -194,6 +196,7 @@ export async function readModule(source:Buffer|File, arg:{
     const runAssetTasks = async (tasks: AsyncIterable<AssetTask> | AssetTask[]) => {
         const inFlight = new Set<Promise<void>>()
         const failed: AssetTask[] = []
+        let fatal: NodeTransferError | undefined
         const runTask = (task: AssetTask) => {
             const promise = (async () => {
                 try {
@@ -207,6 +210,10 @@ export async function readModule(source:Buffer|File, arg:{
                     asset[1] = await saveAsset(decoded, '', extension)
                     completed += 1
                 } catch (error) {
+                    if (error instanceof NodeTransferError) {
+                        fatal ??= error
+                        return
+                    }
                     // Keep only the position, or the data pins its whole read chunk until the retry
                     failed.push({ index: task.index, offset: task.offset, length: task.length })
                 } finally {
@@ -222,11 +229,13 @@ export async function readModule(source:Buffer|File, arg:{
                 while (inFlight.size >= maxConcurrentAssetSaves) {
                     await Promise.race(inFlight)
                 }
+                if (fatal) break
                 runTask(task)
             }
         } finally {
             await Promise.all(inFlight)
         }
+        if (fatal) throw fatal
         return failed
     }
 
@@ -286,7 +295,7 @@ export async function importLegacyModule(file:File){
         return true
     } catch (error) {
         console.error(error)
-        alertError(language.errors.noData)
+        alertError(error instanceof NodeTransferError ? error.message : language.errors.noData)
         return false
     }
 }

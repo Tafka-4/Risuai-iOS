@@ -965,6 +965,14 @@ async function hubProxyFunc(req, res) {
             response = await fetch(redirect, options);
         }
 
+        if (response.status === 429) {
+            // Some upstream limits return an HTML page. Preserve the cooldown, not the page.
+            await response.body?.cancel();
+            const retryAfter = response.headers.get('retry-after');
+            if (retryAfter) res.setHeader('Retry-After', retryAfter);
+            return res.status(429).json({ error: 'Hub request limit reached' });
+        }
+
         // Only return data, never active documents, redirects, cookies or origin-wide policies.
         const type = response.headers.get('content-type') || 'application/octet-stream';
         if (/^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml)\b/i.test(type) || response.headers.has('location')) {

@@ -2,6 +2,7 @@ import { language } from "src/lang"
 import { alertError, alertInput, waitAlert } from "../alert"
 import { base64url, getKeypairStore, saveKeypairStore } from "../util"
 import { isSharedServer } from "../platform"
+import { NodeTransferError, nodeTransfers } from "../network/nodeTransfers"
 import { writable } from "svelte/store"
 
 const databaseKey = 'database/database.bin'
@@ -10,7 +11,7 @@ export const sharedSaveStatus = writable<'online' | 'offline' | 'conflict'>('onl
 function checkRevision(response: Response) {
     if (response.status === 412) {
         sharedSaveStatus.set('conflict')
-        throw new Error(language.sharedSaveConflict)
+        throw new NodeTransferError(language.sharedSaveConflict)
     }
 }
 
@@ -111,10 +112,10 @@ export class NodeStorage{
     async refreshDatabase(apply: (bytes: Uint8Array, stillCurrent: () => boolean) => Promise<boolean>) {
         const revision = this.revision
         if (!revision) return
-        const response = await this.read(databaseKey, revision)
+        const { response, data } = await this.read(databaseKey, revision)
         if (response.status === 304) return
         if (!response.ok) throw new Error(`Database refresh: HTTP ${response.status}`)
-        const bytes = new Uint8Array(await response.arrayBuffer())
+        const bytes = new Uint8Array(data)
         if (!bytes.length) throw new Error('Shared database is missing')
         const stillCurrent = () => this.revision === revision
         if (stillCurrent() && await apply(bytes, stillCurrent)) {
@@ -194,14 +195,19 @@ export class NodeStorage{
 
     // A password rotation revokes other browsers. Re-register in place instead
     // of reloading the tab and losing an unsaved draft or a pending write.
-    private async storageRequest(url: string, options: RequestInit) {
+    private async storageRequest(url: string, options: RequestInit, foreground = true) {
         await this.checkAuth()
-        const send = async () => fetch(url, {
+        // Keep the original body and revision preconditions. Sign only when the
+        // queue admits this attempt: large imports can outlive a device token.
+        const send = () => nodeTransfers.run(async () => fetch(url, {
             ...options,
             headers: { ...options.headers, 'risu-auth': await this.createAuth() }
-        })
-        const response = await send()
-        if (response.status !== 401) return response
+        }), async response => ({
+            response,
+            data: url === '/api/read' && response.ok ? await response.arrayBuffer() : null
+        }), foreground)
+        const result = await send()
+        if (result.response.status !== 401) return result
         this.authChecked = false
         await this.checkAuth()
         return send()
@@ -211,7 +217,7 @@ export class NodeStorage{
         const context = getSetItemContext(key, value.byteLength)
         let response:Response
         try {
-            response = await this.storageRequest('/api/write', {
+            const result = await this.storageRequest('/api/write', {
                 method: "POST",
                 body: value as any,
                 headers: {
@@ -220,6 +226,7 @@ export class NodeStorage{
                     'file-path': Buffer.from(key, 'utf-8').toString('hex')
                 }
             })
+            response = result.response
         } catch (error) {
             throw new Error(`Node storage setItem request failed.\n${context}\nCause: ${formatUnknownError(error)}`)
         }
@@ -228,7 +235,8 @@ export class NodeStorage{
         if(!response.ok){
             const responseDetail = await getStorageResponseErrorDetail(response)
             const httpStatus = `${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
-            throw new Error(
+            const WriteError = response.status < 500 || response.status === 507 ? NodeTransferError : Error
+            throw new WriteError(
                 `Node storage setItem failed.\n${context}\nHTTP: ${httpStatus}` +
                 (responseDetail ? `\nServer: ${responseDetail}` : '')
             )
@@ -254,24 +262,17 @@ export class NodeStorage{
                 ...(revision ? { 'if-none-match': revision } : {}),
                 'file-path': Buffer.from(key, 'utf-8').toString('hex')
             }
-        })
+        }, key === databaseKey)
     }
 
     async getItem(key:string):Promise<Buffer> {
-        const da = await this.read(key)
-        if(da.status < 200 || da.status >= 300){
-            throw "getItem Error"
-        }
-
-        const data = Buffer.from(await da.arrayBuffer())
-        if (isSharedServer && key === databaseKey) this.revision = da.headers.get('etag')
-        if (data.length == 0){
-            return null
-        }
-        return data
+        const { response, data } = await this.read(key)
+        if (!response.ok) throw new Error(`Node storage getItem: HTTP ${response.status}`)
+        if (isSharedServer && key === databaseKey) this.revision = response.headers.get('etag')
+        return data.byteLength ? Buffer.from(data) : null
     }
     async keys():Promise<string[]>{
-        const da = await this.storageRequest('/api/list', { method: "GET" })
+        const { response: da } = await this.storageRequest('/api/list', { method: "GET" })
         if(da.status < 200 || da.status >= 300){
             throw "listItem Error"
         }
@@ -298,7 +299,7 @@ export class NodeStorage{
             }
         }
         for(const chunk of chunks){
-            const da = await this.storageRequest('/api/remove', {
+            const { response: da } = await this.storageRequest('/api/remove', {
                 method: "GET",
                 headers: {
                     ...this.writeCondition(),

@@ -17,6 +17,8 @@
     import SelectInput from "../UI/GUI/SelectInput.svelte";
     import OptionInput from "../UI/GUI/OptionInput.svelte";
     import { language } from 'src/lang';
+    import { nodeTransfers } from 'src/ts/network/nodeTransfers';
+    const transferPaused = nodeTransfers.paused
     import { getFetchData } from 'src/ts/globalApi.svelte';
     import { alertStore, selectedCharID } from "src/ts/stores.svelte";
     import { tokenize } from "src/ts/tokenizer";
@@ -263,6 +265,9 @@
                 </div>
             {:else if $alertStore.type !== 'select' && $alertStore.type !== 'requestdata' && $alertStore.type !== 'addchar' && $alertStore.type !== 'hypaV2' && $alertStore.type !== 'chatOptions'}
                 <span class="text-gray-300 whitespace-pre-wrap" class:overflow-y-auto={$alertStore.type === 'input'}>{$alertStore.msg}</span>
+                {#if $transferPaused && ($alertStore.type === 'wait' || $alertStore.type === 'progress')}
+                    <span role="status" class="text-textcolor text-sm">{language.nodeTransferPaused}</span>
+                {/if}
                 {#if $alertStore.submsg && $alertStore.type !== 'progress'}
                     <span class="text-gray-500 text-sm">{$alertStore.submsg}</span>
                 {/if}

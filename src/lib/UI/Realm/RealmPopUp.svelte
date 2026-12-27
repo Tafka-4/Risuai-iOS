@@ -6,6 +6,7 @@
     
     import { DBState } from 'src/ts/stores.svelte';
     import RealmLicense from "./RealmLicense.svelte";
+    import RealmCover from "./RealmCover.svelte";
     import MultiLangDisplay from "../GUI/MultiLangDisplay.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
     import { addBlockedRealmCreator } from "src/ts/realmBlocking";
@@ -44,7 +45,7 @@
                         <span class="text-4xl">?</span>
                     </div>
                 {:else}
-                    <img class="h-36 w-36 rounded-md object-top object-cover" alt={openedData.name} src={`${hubURL}/resource/${encodeURIComponent(openedData.img)}`}>
+                    <RealmCover id={openedData.img} alt={openedData.name} className="h-36 w-36 rounded-md object-top object-cover" />
                 {/if}
                 <MultiLangDisplay value={openedData.desc} markdown={true} />
             </div>

@@ -66,6 +66,22 @@ describe('NodeStorage.setItem', () => {
         expect(apply).not.toHaveBeenCalled()
     })
 
+    it('keeps the exact upload and write precondition but signs again after a 429', async () => {
+        const body = new Uint8Array([7, 9, 11])
+        fetchMock
+            .mockResolvedValueOnce(new Response('initial', { headers: { etag: '"1"' } }))
+            .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '1' } }))
+            .mockResolvedValueOnce(new Response(null, { status: 412 }))
+        vi.mocked(storage.createAuth).mockImplementation(async () => String(Date.now()))
+        await storage.getItem('database/database.bin')
+        await expect(storage.setItem('assets/song.mp3', body)).rejects.toThrow('Conflict')
+        const [, first, retry] = fetchMock.mock.calls
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+        expect(retry[1].body).toEqual(body)
+        expect(retry[1].headers['if-match']).toBe('"1"')
+        expect(Number(retry[1].headers['risu-auth']) - Number(first[1].headers['risu-auth'])).toBeGreaterThanOrEqual(1000)
+    })
+
     it('includes storage context and JSON server details for HTTP errors', async () => {
         fetchMock.mockResolvedValue(new Response(JSON.stringify({
             error: 'Failed to write storage item',
