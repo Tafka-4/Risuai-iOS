@@ -29,6 +29,7 @@ import { decodeRisuSave, RisuSaveEncoder, type toSaveType } from "./storage/risu
 import { saveKV } from "./storage/saveKV";
 import { registerSaveChangeTracking } from "./storage/saveChangeTracking.svelte";
 import { AutoStorage } from "./storage/autoStorage";
+import { createWebAssetSource } from "./media/webAssetSource";
 import { updateAnimationSpeed } from "./gui/animation";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { autoServerBackup, saveDbKei } from "./kei/backup";
@@ -100,27 +101,8 @@ export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer |
     }
 }
 
-let fileCache: {
-    origin: (string | null)[], res: (Uint8Array | 'loading' | 'done' | 'failed')[]
-} = {
-    origin: [],
-    res: []
-}
-
-/**
- * Lets getFileSrc try a file again after it was saved, if an earlier attempt failed.
- * Re-importing a card writes the same hash path, which would otherwise stay blank until reload.
- */
-function forgetFailedFile(loc: string) {
-    const ind = fileCache.origin.indexOf(loc)
-    if (ind !== -1 && fileCache.res[ind] === 'failed') {
-        // Unlink the slot instead of removing it, so the indexes of other entries stay the same
-        fileCache.origin[ind] = null
-    }
-}
-
-let pathCache: { [key: string]: string } = {}
-let checkedPaths: string[] = []
+const webAssetSource = createWebAssetSource(readImage)
+const pathCache: { [key: string]: string } = {}
 
 /**
  * Gets the source URL of a file.
@@ -149,72 +131,7 @@ export async function getFileSrc(loc: string) {
     if (forageStorage.isAccount && loc.startsWith('assets')) {
         return hubURL + `/rs/` + loc
     }
-    try {
-        if (usingSw) {
-            const encoded = Buffer.from(loc, 'utf-8').toString('hex')
-            let ind = fileCache.origin.indexOf(loc)
-            if (ind !== -1) {
-                while (fileCache.res[ind] === 'loading') {
-                    await sleep(10)
-                }
-                // a failed file stays failed until the page is reloaded
-                return fileCache.res[ind] === 'done' ? "/sw/img/" + encoded : ''
-            }
-            ind = fileCache.origin.length
-            fileCache.origin.push(loc)
-            fileCache.res.push('loading')
-            try {
-                const hasCache: boolean = (await (await fetch("/sw/check/" + encoded)).json()).able
-                if (!hasCache) {
-                    const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
-                    if (!f || f.byteLength === 0) {
-                        throw new Error(`File not found: ${loc}`)
-                    }
-                    const registered = await fetch("/sw/register/" + encoded, {
-                        method: "POST",
-                        body: f as any
-                    })
-                    if (!registered.ok) {
-                        throw new Error(`Failed to register file: ${loc}`)
-                    }
-                    await sleep(10)
-                }
-                fileCache.res[ind] = 'done'
-                return "/sw/img/" + encoded
-            } catch (error) {
-                fileCache.res[ind] = 'failed'
-                throw error
-            }
-        }
-        else {
-            let ind = fileCache.origin.indexOf(loc)
-            if (ind !== -1) {
-                while (fileCache.res[ind] === 'loading') {
-                    await sleep(10)
-                }
-                // a failed file stays failed until the page is reloaded
-                const f = fileCache.res[ind]
-                return typeof f !== 'string' ? `data:image/png;base64,${Buffer.from(f).toString('base64')}` : ''
-            }
-            ind = fileCache.origin.length
-            fileCache.origin.push(loc)
-            fileCache.res.push('loading')
-            try {
-                const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
-                if (!f || f.byteLength === 0) {
-                    throw new Error(`File not found: ${loc}`)
-                }
-                fileCache.res[ind] = f
-                return `data:image/png;base64,${Buffer.from(f).toString('base64')}`
-            } catch (error) {
-                fileCache.res[ind] = 'failed'
-                throw error
-            }
-        }
-    } catch (error) {
-        console.error(error)
-        return ''
-    }
+    return webAssetSource.get(loc)
 }
 
 let appDataDirPath = ''
@@ -273,7 +190,7 @@ export async function saveAsset(data: Uint8Array, customId: string = '', fileNam
     else {
         let form = `assets/${id}.${fileExtension}`
         const replacer = await forageStorage.setItem(form, data)
-        forgetFailedFile(form)
+        webAssetSource.invalidate(form)
         if (replacer) {
             return replacer
         }
@@ -807,12 +724,6 @@ export async function getDbBackups() {
 
         return backups
     }
-}
-
-let usingSw = false
-
-export function setUsingSw(value: boolean) {
-    usingSw = value
 }
 
 /**

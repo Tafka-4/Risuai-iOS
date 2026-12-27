@@ -1,0 +1,65 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createWebAssetSource } from '../webAssetSource'
+
+const path = 'assets/module.png'
+const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+const dataUrl = `data:image/gif;base64,${image.toString('base64')}`
+
+afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+})
+
+describe('web asset loading', () => {
+    it('shares reads but does not keep a missing image blank after it becomes available', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: null } })
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        const read = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(image)
+        const source = createWebAssetSource(read)
+        expect(await Promise.all([source.get(path), source.get(path)])).toEqual(['', ''])
+        expect(await source.get(path)).toBe(dataUrl)
+        expect(read).toHaveBeenCalledTimes(2)
+    })
+
+    it('uses just the asset bytes on a first visit without a controlling service worker', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: null } })
+        const fetch = vi.fn()
+        vi.stubGlobal('fetch', fetch)
+        const chunk = Buffer.concat([Buffer.from('header'), image, Buffer.from('other asset')])
+        const source = createWebAssetSource(async () => chunk.subarray(6, 6 + image.length))
+        expect(await source.get(path)).toBe(dataUrl)
+        expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('keeps the image visible when the service worker cannot store it', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: {} } })
+        vi.stubGlobal(
+            'fetch',
+            vi
+                .fn()
+                .mockResolvedValueOnce(Response.json({ able: false }))
+                .mockResolvedValueOnce(new Response(null, { status: 507 }))
+        )
+        const source = createWebAssetSource(async () => image)
+        expect(await source.get(path)).toBe(dataUrl)
+    })
+
+    it('uses the encoded worker URL only after registering the detected image format', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: {} } })
+        const key = Buffer.from(path).toString('hex')
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(Response.json({ able: false }))
+            .mockResolvedValueOnce(Response.json({ done: true }))
+        vi.stubGlobal('fetch', fetch)
+        const source = createWebAssetSource(async () => image)
+        expect(await source.get(path)).toBe(`/sw/img/${key}`)
+        expect(fetch).toHaveBeenCalledWith(
+            `/sw/register/${key}`,
+            expect.objectContaining({
+                headers: { 'Content-Type': 'image/gif' },
+                body: image
+            })
+        )
+    })
+})

@@ -11,7 +11,8 @@ export class OpfsStorage{
         })
         const stream = await handle.createWritable()
         await stream.write(asBuffer(value))
-        stream.close()
+        // The replacement is not visible to readers until close commits it.
+        await stream.close()
     }
     async getItem(key:string):Promise<Buffer> {
         try {

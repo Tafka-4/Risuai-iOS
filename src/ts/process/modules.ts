@@ -1,11 +1,12 @@
 import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait } from "../alert"
-import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, setDatabase, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
-import { AppendableBuffer, downloadFile, forageStorage, LocalWriter, readImage, saveAsset, VirtualWriter } from "../globalApi.svelte"
+import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
+import { AppendableBuffer, downloadFile, LocalWriter, readImage, saveAsset } from "../globalApi.svelte"
 import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
 import { v4 } from "uuid"
 import { convertExternalLorebook } from "./lorebook.svelte"
-import { compressImage } from '../media'
+import { compressImage, getImageType } from '../media'
+import { getModuleRegistry, type ModuleRegistryEntry } from './moduleRegistry.svelte'
 import { decodeRPack, encodeRPack } from "../rpack/rpack_js"
 import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } from "../stores.svelte"
 import {get} from "svelte/store"
@@ -152,14 +153,10 @@ export async function readModule(source:Buffer|File, arg:{
     }
 
     if(await readByte() !== 111){
-        console.error("Invalid magic number")
-        alertError(language.errors.noData)
-        return
+        throw new Error("Invalid module magic number")
     }
-    if(await readByte() !== 0){ //Version check
-        console.error("Invalid version")
-        alertError(language.errors.noData)
-        return
+    if(await readByte() !== 0){
+        throw new Error("Invalid module version")
     }
 
     const mainLen = await readLength()
@@ -169,13 +166,10 @@ export async function readModule(source:Buffer|File, arg:{
         module:RisuModule
     } = JSON.parse(Buffer.from(await decodeRPack(mainData)).toString())
 
-    if(main.type !== 'risuModule'){
-        console.error("Invalid module type")
-        alertError(language.errors.noData)
-        return
+    const module = main.module
+    if(main.type !== 'risuModule' || !module || (module.assets != null && !Array.isArray(module.assets))){
+        throw new Error("Invalid module data")
     }
-
-    let module = main.module
 
     const maxConcurrentAssetSaves = 10
     const retryDelayMs = 5000
@@ -204,10 +198,13 @@ export async function readModule(source:Buffer|File, arg:{
             const promise = (async () => {
                 try {
                     const decoded = await decodeRPack(task.data ?? await readAssetData(task))
-                    if (!module.assets?.[task.index]) {
-                        throw new Error(`Missing asset metadata for index ${task.index}`)
-                    }
-                    module.assets[task.index][1] = await saveAsset(decoded)
+                    const asset = module.assets[task.index]
+                    // Legacy exports can compress images to WebP or JPEG without updating the original extension.
+                    const type = getImageType(decoded)
+                    const extension = type === 'Unknown'
+                        ? (typeof asset[2] === 'string' && asset[2].match(/(?:^|\.)([a-z0-9]+)$/i)?.[1]) || ''
+                        : type.toLowerCase()
+                    asset[1] = await saveAsset(decoded, '', extension)
                     completed += 1
                 } catch (error) {
                     // Keep only the position, or the data pins its whole read chunk until the retry
@@ -233,26 +230,29 @@ export async function readModule(source:Buffer|File, arg:{
         return failed
     }
 
-    let invalidMark = false
     async function* readAssetTasks(): AsyncGenerator<AssetTask> {
-        let index = 0
-        while(true){
-            const mark = await readByte()
-            if(mark === 0){
-                return
+        for(let index = 0; index < totalAssets; index++){
+            const asset = module.assets[index]
+            if(!Array.isArray(asset) || typeof asset[0] !== 'string'){
+                throw new Error(`Missing asset metadata for index ${index}`)
             }
-            if(mark !== 1){
-                invalidMark = true
-                return
+            if(await readByte() !== 1){
+                throw new Error(`Missing module asset at index ${index}`)
             }
             const length = await readLength()
+            if(length === 0){
+                throw new Error(`Empty module asset at index ${index}`)
+            }
             const offset = pos
             yield {
-                index: index++,
+                index,
                 offset,
                 length,
                 data: await readData(length)
             }
+        }
+        if(await readByte() !== 0){
+            throw new Error("Invalid module terminator")
         }
     }
 
@@ -271,17 +271,24 @@ export async function readModule(source:Buffer|File, arg:{
         alertClear()
     }
 
-    if(invalidMark){
-        alertError(language.errors.noData)
-        return
-    }
-
     module.id = v4()
     delete module.mcp
     if(confirmLowLevelAccess && module.lowLevelAccess && !(await alertConfirm(language.lowLevelAccessConfirm))){
         module.lowLevelAccess = false
     }
     return module
+}
+
+export async function importLegacyModule(file:File){
+    try {
+        const module = await readModule(file)
+        DBState.db.modules.push(module)
+        return true
+    } catch (error) {
+        console.error(error)
+        alertError(language.errors.noData)
+        return false
+    }
 }
 
 export async function importModule(){
@@ -302,21 +309,15 @@ export async function importModule(){
             }
             const module = convertCharacterToModule(char)
             DBState.db.modules.push(module)
+            alertNormal(language.successImport)
         } catch (error) {
             console.error(error)
             alertError(language.errors.noData)
         }
-        alertNormal(language.successImport)
         return
     }
-    if(f.name.endsWith('.risum')){
-        try {
-            const module = await readModule(f)
-            DBState.db.modules.push(module)
-        } catch (error) {
-            console.error(error)
-            alertError(language.errors.noData)
-        }
+    if(f.name.toLowerCase().endsWith('.risum')){
+        await importLegacyModule(f)
         return
     }
     try {
@@ -400,30 +401,11 @@ function getModuleById(id:string){
     return null
 }
 
-function getModuleByIds(ids:string[]){
-    const db = getDatabase()
-    const idSet = new Set(ids)
-    const modules = db.modules.filter(m => 
-        idSet.has(m.id) || (m.namespace && idSet.has(m.namespace))
-    )
-    return deduplicateModuleById(modules)
-}
-
-function deduplicateModuleById(modules:RisuModule[]){
-    let ids:string[] = []
-    let newModules:RisuModule[] = []
-    for(let i=0;i<modules.length;i++){
-        if(ids.includes(modules[i].id)){
-            continue
-        }
-        ids.push(modules[i].id)
-        newModules.push(modules[i])
-    }
-    return newModules
-}
-
-let lastModules = ''
-let lastModuleData:RisuModule[] = []
+let moduleCache: {
+    registry: ModuleRegistryEntry[]
+    ids: string[]
+    modules: RisuModule[]
+} | undefined
 export function getModules(){
     const currentChat = getCurrentChat()
     const character = getCurrentCharacter()
@@ -443,16 +425,22 @@ export function getModules(){
         const intList = db.moduleIntergration.split(',').map((s) => s.trim())
         ids = ids.concat(intList)
     }
-    const idsJoined = ids.join('-')
-    if(lastModules === idsJoined){
-        return lastModuleData
+    const registry = getModuleRegistry()
+    if(moduleCache?.registry === registry && ids.length === moduleCache.ids.length && ids.every((id, i) => id === moduleCache.ids[i])){
+        return moduleCache.modules
     }
 
-    let modules:RisuModule[] = getModuleByIds(ids)
-    lastModules = idsJoined
-    lastModuleData = modules
+    const enabled = new Set(ids)
+    const seen = new Set<string>()
+    const modules:RisuModule[] = []
+    for(const { module, id, namespace } of registry){
+        if(!seen.has(id) && (enabled.has(id) || (namespace && enabled.has(namespace)))){
+            modules.push(module)
+            seen.add(id)
+        }
+    }
+    moduleCache = { registry, ids: ids.slice(), modules }
     return modules
-
 }
 
 
@@ -576,14 +564,10 @@ export async function applyModule() {
     alertNormal(language.successApplyModule)
 }
 
-let lastModuleIds:string = ''
+let lastActiveModules: { module: RisuModule, id: string }[] = []
 
 export function moduleUpdate(){
-
-
     const m = getModules()
-
-    const ids = m.map((m) => m.id).join('-')
     
     let moduleHideIcon = false
     let backgroundEmbedding = ''
@@ -600,18 +584,17 @@ export function moduleUpdate(){
         }
     })
 
-    if(backgroundEmbedding){
-        moduleBackgroundEmbedding.set(backgroundEmbedding)
-    }
+    moduleBackgroundEmbedding.set(backgroundEmbedding)
     HideIconStore.set(getCurrentCharacter()?.hideChatIcon || moduleHideIcon)
 
-    if(lastModuleIds !== ids){
+    if(lastActiveModules.length !== m.length || m.some((module, i) =>
+        module !== lastActiveModules[i].module || module.id !== lastActiveModules[i].id
+    )){
+        lastActiveModules = m.map(module => ({ module, id: module.id }))
         ReloadGUIPointer.set(get(ReloadGUIPointer) + 1)
-        lastModuleIds = ids
     }
 }
 
 export function refreshModules(){
-    lastModules = ''
-    lastModuleData = []
+    moduleCache = undefined
 }

@@ -3,7 +3,7 @@
 // Older versions could cache empty files as images, which then stayed broken.
 // This runs once when an updated worker takes over (after all tabs are closed), so start clean.
 self.addEventListener('activate', (event) => {
-    event.waitUntil(caches.delete('risuCache'))
+    event.waitUntil(caches.delete('risuCache').then(() => self.clients.claim()))
 })
 
 self.addEventListener('fetch', (event) => {
@@ -35,12 +35,8 @@ self.addEventListener('fetch', (event) => {
                     }
                     const noContentType = headers.get('x-no-content-type') === 'true'
                     event.respondWith(
-                        registerCache(targetUrl, event.request.arrayBuffer(), noContentType)
+                        registerCache(targetUrl, event.request.arrayBuffer(), noContentType, headers.get('content-type'))
                     )
-                    break
-                }
-                case "init":{
-                    event.respondWith(new Response("v2"))
                     break
                 }
                 case 'share':{
@@ -110,11 +106,7 @@ async function getSource(url){
     return await cache.match(url)
 }
 
-async function check(){
-
-}
-
-async function registerCache(urlr, buffer, noContentType = false){
+async function registerCache(urlr, buffer, noContentType = false, mime = ''){
     const cache = await caches.open('risuCache')
     const url = new URL(urlr)
     if(!noContentType){
@@ -131,7 +123,7 @@ async function registerCache(urlr, buffer, noContentType = false){
     }
     let headers = {
         "cache-control": "max-age=604800",
-        "content-type": "image/png"
+        "content-type": /^image\/(?:png|webp|jpeg|gif|avif|bmp)$/.test(mime) ? mime : "image/png"
     }
     if(noContentType){
         delete headers["content-type"]

@@ -33,9 +33,9 @@
     </button>
 </div>
 {/if}
-<div class="w-full flex-1 overflow-y-auto bg-bgcolor relative risu-mobile-body">
+<div class="w-full min-h-0 flex-1 overflow-y-auto bg-bgcolor relative risu-mobile-body">
     {#if $MobileSideBar > 0}
-        <div class="w-full flex flex-col p-2 mt-2 h-full">
+        <div class="w-full flex flex-col p-2 pt-4 h-full">
             {#if $MobileSideBar === 1}
                 <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} />
             {:else if $MobileSideBar === 2}

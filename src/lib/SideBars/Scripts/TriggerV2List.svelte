@@ -160,7 +160,7 @@
     let addElse = $state(false)
     let selectMode = $state(0) //0 = trigger 1 = effect
     let contextMenu = $state(false)
-    let contextMenuLoc = $state({x: 0, y: 0, style: ''})
+    let contextMenuStyle = $state('')
     let selectedTriggerIndex = $state(0)
     let selectedEffectIndexSaved = $state(-1)
     let effectElements = $state<HTMLButtonElement[]>([])
@@ -2155,21 +2155,13 @@
         contextMenu = true
         selectMode = mode
         
-        const clickPos = {x: e.clientX, y: e.clientY}
-        
-        const yPosition = clickPos.y > (window.innerHeight * 0.75)
-            ? `bottom: ${window.innerHeight - clickPos.y}px;`
-            : `top: ${clickPos.y}px;`
-        
-        const xPosition = clickPos.x > (window.innerWidth * 0.75)
-            ? `right: ${window.innerWidth - clickPos.x}px;`
-            : `left: ${clickPos.x}px;`
-        
-        contextMenuLoc = {
-            x: clickPos.x, 
-            y: clickPos.y,
-            style: `${yPosition} ${xPosition}`
-        }
+        const bounds = e.currentTarget.closest('.risu-trigger-overlay').getBoundingClientRect()
+        const x = e.clientX - bounds.left
+        const y = e.clientY - bounds.top
+        const vertical = y > bounds.height / 2
+            ? `bottom: ${bounds.height - y}px; max-height: ${y}px;`
+            : `top: ${y}px; max-height: ${bounds.height - y}px;`
+        contextMenuStyle = `${vertical} left: clamp(0px, ${x}px, 100% - 7rem);`
         
         if (mode === 1) {
             selectedEffectIndex = effectIndex
@@ -2337,7 +2329,7 @@
          }}
     >
         {#if contextMenu}
-            <div class="absolute flex-col gap-2 w-28 p-2 flex bg-darkbg border border-darkborderc rounded-md z-50 risu-trigger-menu" style={contextMenuLoc.style} 
+            <div class="absolute flex-col gap-2 w-28 p-2 flex overflow-y-auto bg-darkbg border border-darkborderc rounded-md z-50 risu-trigger-menu" style={contextMenuStyle} 
                  onclick={(e) => {
                      e.stopPropagation()
                  }}
@@ -2639,7 +2631,7 @@
                     }}>Close</Button>
                 </div>
 
-                <div class="md:flex-1 bg-darkbg flex-col flex h-svh min-h-svh md:h-auto md:min-h-0 risu-trigger-main">
+                <div class="md:flex-1 bg-darkbg flex-col flex h-full min-h-full md:h-auto md:min-h-0 risu-trigger-main">
                     <div class="mb-0 grid grid-cols-2 items-stretch" onclick={() => {
                         selectMode = 1
                         selectedEffectIndex = -1
@@ -2647,7 +2639,7 @@
                         <div class="p-2 flex flex-col h-full min-h-18">
                             <span class="block text-textcolor2">{language.name}</span>
                             <div class="flex-1 min-h-10 flex">
-                                <TextInput className="flex-1" value={value && value[selectedIndex] ? (value[selectedIndex].comment || '') : ''} onchange={(e) => {
+                                <TextInput className="min-w-0 flex-1" value={value && value[selectedIndex] ? (value[selectedIndex].comment || '') : ''} onchange={(e) => {
                                 if (!value || !value[selectedIndex] || selectedIndex < 0 || selectedIndex >= value.length) return;
                                 const comment = e.currentTarget.value
                                 const prev = value[selectedIndex].comment
@@ -2668,7 +2660,7 @@
                             <span class="block text-textcolor2">{language.triggerOn}</span>
                             {#if value && value[selectedIndex] && selectedIndex >= 0 && selectedIndex < value.length}
                                 <div class="flex-1 min-h-10 flex">
-                                    <SelectInput className="flex-1" bind:value={value[selectedIndex].type}>
+                                    <SelectInput className="min-w-0 flex-1" bind:value={value[selectedIndex].type}>
                                     <OptionInput value="start">{language.triggerStart}</OptionInput>
                                     <OptionInput value="output">{language.triggerOutput}</OptionInput>
                                     <OptionInput value="input">{language.triggerInput}</OptionInput>

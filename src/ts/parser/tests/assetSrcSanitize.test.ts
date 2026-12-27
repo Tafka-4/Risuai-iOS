@@ -4,7 +4,7 @@
 // every element is stripped (https://github.com/capricorn86/happy-dom/issues/2182).
 import { describe, it, expect, vi } from 'vitest'
 import { writable } from 'svelte/store'
-import { ParseMarkdown, trimMarkdown } from '../parser.svelte'
+import { ParseMarkdown, trimMarkdown, type simpleCharacterArgument } from '../parser.svelte'
 
 // jsdom has no matchMedia, which platform.ts calls at import time
 vi.hoisted(() => {
@@ -25,7 +25,18 @@ vi.mock(
 
 vi.mock(import('../../globalApi.svelte'), () => ({
   aiWatermarkingLawApplies: () => false,
-  getFileSrc: () => Promise.resolve(''),
+  getFileSrc: async (path: string) => `/sw/img/${path}`,
+}))
+
+vi.mock('../../process/modules', () => ({
+  getModuleAssets: () => [
+    ['노을'.normalize('NFD'), 'sunset', 'webp'],
+    ['Forest.png', 'forest', 'png'],
+  ],
+}))
+
+vi.mock('../../process/scripts', () => ({
+  processScriptFull: async (_char: unknown, data: string) => ({ data }),
 }))
 
 vi.mock(import('../../stores.svelte'), () => {
@@ -40,6 +51,7 @@ vi.mock(import('../../stores.svelte'), () => {
           },
         ],
         globalChatVariables: {},
+        assetMaxDifference: 0,
         templateDefaultVariables: '',
       },
     },
@@ -68,5 +80,26 @@ describe('asset: image src sanitization', () => {
   it('keeps the asset: src through the ParseMarkdown chat entry point', async () => {
     const out = await ParseMarkdown(`<img src="${assetUrl}" alt="${assetUrl}">`, null, 'back')
     expect(out).toContain(`src="${assetUrl}"`)
+  })
+})
+
+describe('module images in bot content', () => {
+  const char: simpleCharacterArgument = { type: 'simple', chaId: 'chat', customscript: [] }
+
+  it('loads a module-only asset in both an image and an embedded stylesheet on first render', async () => {
+    const out = await ParseMarkdown(
+      '<style>.sky { background-image:url("{{raw:: 노을 }}") }</style><div class="sky">{{img::노을}}</div>',
+      char, 'back',
+    )
+    expect(out).toContain('src="/sw/img/sunset"')
+    expect(out).toContain('url("/sw/img/sunset")')
+  })
+
+  it('matches an omitted extension and does not reuse another character’s image', async () => {
+    const other: simpleCharacterArgument = {
+      ...char, chaId: 'other', additionalAssets: [['forest', 'portrait', 'png']],
+    }
+    expect(await ParseMarkdown('{{img::forest}}', other, 'back')).toContain('src="/sw/img/portrait"')
+    expect(await ParseMarkdown('{{img::forest}}', char, 'back')).toContain('src="/sw/img/forest"')
   })
 })

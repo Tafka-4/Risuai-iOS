@@ -143,14 +143,14 @@
 {/snippet}
 
 <div
-    class="fixed inset-0 z-40 bg-black/60 flex justify-center items-center"
+    class="risu-dialog-overlay fixed inset-0 z-40 bg-black/60 flex justify-center items-center"
     role="presentation"
     onclick={(e) => {
         if (e.target === e.currentTarget) close();
     }}
 >
     <div
-        class="bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl"
+        class="risu-dialog-card bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90%] overflow-y-auto shadow-xl"
     >
         <div
             class="flex items-center justify-between px-5 py-3 border-b border-textcolor/10 shrink-0"
@@ -167,7 +167,7 @@
             </button>
         </div>
 
-        <div class="flex items-center gap-2 px-5 py-2.5 border-b border-textcolor/10 shrink-0 flex-wrap">
+        <div class="load-options flex items-center gap-2 px-5 py-2.5 border-b border-textcolor/10 shrink-0 flex-wrap">
             <span class="text-xs text-textcolor/40 uppercase tracking-wider font-medium mr-1">Load:</span>
             {#each Object.keys(loadOptions) as key}
                 {@const k = key as LoadoutApplyOption}
@@ -276,6 +276,13 @@
 </div>
 
 <style>
+    @container risu-dialog (height < 16rem) {
+        .load-options {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+    }
     .break-any {
         word-break: normal;
         overflow-wrap: anywhere;

@@ -1,7 +1,7 @@
 import { get, writable } from "svelte/store"
 import { sleep } from "./util"
 import { language } from "../lang"
-import { isTauri, isNodeServer } from "src/ts/platform"
+import { isTauri, isNodeServer, isLegalConfigured } from "src/ts/platform"
 import { getDatabase, type MessageGenerationInfo } from "./storage/database.svelte"
 import { alertStore as alertStoreImported } from "./stores.svelte"
 
@@ -239,7 +239,7 @@ export async function alertCardExport(type:string = ''){
 }
 
 export async function alertTOS(){
-
+    if (!isLegalConfigured) return false
     if(localStorage.getItem('tos4') === 'true'){
         return true
     }
@@ -253,11 +253,6 @@ export async function alertTOS(){
 
     if(get(alertStoreImported).msg === 'yes'){
         localStorage.setItem('tos4', 'true')
-        return true
-    }
-
-    if(localStorage.getItem('tos2') && Date.now() - new Date('2026-05-15').getTime() < 0){
-        //apply grace period until 2026-05-15 for users who accepted tos2
         return true
     }
 

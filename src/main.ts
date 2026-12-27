@@ -5,6 +5,7 @@ import App from "./App.svelte";
 import { loadData } from "./ts/bootstrap";
 import { initHotkey } from "./ts/hotkey";
 import { preLoadCheck } from "./preload";
+import { isLegalConfigured } from "./ts/platform";
 import { mount } from "svelte";
 
 window.addEventListener('vite:preloadError', (event) => {
@@ -16,8 +17,11 @@ preLoadCheck()
 let app = mount(App, {
     target: document.getElementById("app"),
 });
-loadData()
-initHotkey()
+// An unconfigured build only shows the setup notice, not the consent modal over it.
+if (isLegalConfigured) {
+    loadData()
+    initHotkey()
+}
 document.getElementById('preloading').remove()
 
 export default app;

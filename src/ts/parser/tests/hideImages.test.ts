@@ -222,7 +222,8 @@ describe('ParseMarkdown with hideAllImages', () => {
     })
 
     it('replaces urls in <style> blocks with attributes', async () => {
-        const body = await render(`<style type="text/css">.card { background: url(${leaked}); }</style>`)
+        const body = await render(`<style type="text/css">@layer cards { .card { background: url(${leaked}); } }</style>`)
+        expect(body.querySelector('style')?.textContent).toContain(`.chattext .x-risu-card{background:url("${hiddenImageDataUri()}")`)
         expect(body.innerHTML).not.toContain(leaked)
     })
 

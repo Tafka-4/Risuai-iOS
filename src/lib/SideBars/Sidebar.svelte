@@ -985,7 +985,7 @@
     --sidebar-dismiss-size: 3rem;
     --sidebar-total-size: min(
       var(--sidebar-natural-size),
-      calc(100vw - var(--sidebar-dismiss-size))
+      calc(var(--risu-safe-width, 100vw) - var(--sidebar-dismiss-size))
     );
   }
 

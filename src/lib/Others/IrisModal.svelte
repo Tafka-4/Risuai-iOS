@@ -289,7 +289,7 @@
 <svelte:window onkeydown={handleKey} />
 
 <div
-    class="fixed inset-0 z-50 flex items-end justify-center bg-black/60"
+    class="risu-dialog-overlay fixed inset-0 z-50 flex items-end justify-center bg-black/60"
     transition:fade={{ duration: 300 }}
     role="presentation"
 >
@@ -326,7 +326,7 @@
         >
             <div
                 class="flex w-full max-w-2xl flex-col rounded-2xl border border-white/15 bg-black/90 shadow-2xl"
-                style="max-height: 70vh;"
+                style="max-height: 70%;"
                 transition:fly={{ y: -20, duration: 250 }}
             >
                 <!-- Header -->
@@ -414,11 +414,11 @@
 
     <!-- Dialogue box -->
     <div
-        class="relative mb-6 w-full max-w-4xl px-4"
+        class="relative mb-6 w-full max-w-4xl px-4 max-h-[calc(100%-4rem)] flex flex-col"
         transition:fly={{ y: 40, duration: 300 }}
     >
         <div
-            class="relative rounded-xl border border-white/20 bg-black/80 px-8 py-6 shadow-2xl"
+            class="dialogue-panel relative min-h-0 flex flex-col rounded-xl border border-white/20 bg-black/80 px-4 py-3 sm:px-8 sm:py-6 shadow-2xl"
         >
             <!-- Backlog button -->
             <button
@@ -463,7 +463,7 @@
                 aria-label={isTyping ? 'Dialogue loading…' : `${dialogue[currentIndex].speaker}: ${displayedText}. Click to advance.`}
                 aria-live="polite"
                 aria-atomic="true"
-                class="min-h-20 cursor-pointer select-none text-base leading-relaxed text-white/90"
+                class="min-h-0 overflow-y-auto pr-14 cursor-pointer select-none text-base leading-relaxed text-white/90"
             >
                 {displayedText}
                 {#if isTyping}
@@ -504,7 +504,7 @@
 
             {#if atEnd}
                 <div
-                    class="mt-4 flex items-center gap-2"
+                    class="reply mt-4 flex items-center gap-2"
                     transition:fly={{ y: 8, duration: 200 }}
                 >
                     <input
@@ -516,7 +516,7 @@
                             ? "Waiting for reply…"
                             : "Type a message…"}
                         disabled={waitingForReply}
-                        class="flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none transition focus:border-indigo-400 focus:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+                        class="min-w-0 flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white placeholder-white/30 outline-none transition focus:border-indigo-400 focus:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                     />
                     <button
                         onclick={submitUserInput}
@@ -539,3 +539,14 @@
         ></button>
     {/if}
 </div>
+
+<style>
+    @container risu-dialog (height < 16rem) {
+        .dialogue-panel {
+            padding-block: 0.5rem;
+        }
+        .reply {
+            margin-top: 0.25rem;
+        }
+    }
+</style>

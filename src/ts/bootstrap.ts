@@ -29,7 +29,6 @@ import { autoServerBackup } from "./kei/backup";
 import { language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
-import { isIosSafariBrowser, startIosScrollRest } from "./gui/iosScrollRest";
 import { updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
@@ -42,10 +41,9 @@ import {
     getDbBackups,
     getUncleanables,
     getBasename,
-    setUsingSw,
     checkCharOrder
 } from "./globalApi.svelte";
-import { isTauri } from "./platform";
+import { isIOS, isTauri } from "./platform";
 import { registerModelDynamic } from "./model/modellist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
@@ -191,11 +189,11 @@ export async function loadData() {
                 }
                 LoadingStatusState.text = "Checking Service Worker..."
                 if (navigator.serviceWorker) {
-                    setUsingSw(true)
-                    await registerSw()
-                }
-                else {
-                    setUsingSw(false)
+                    try {
+                        await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+                    } catch (error) {
+                        console.warn('Service worker unavailable; using local asset data', error)
+                    }
                 }
                 if (getDatabase().didFirstSetup) {
                     characterURLImport()
@@ -251,12 +249,11 @@ export async function loadData() {
             if (db.botSettingAtStart) {
                 botMakerMode.set(true)
             }
-            if ((db.betaMobileGUI && window.innerWidth <= 800) || import.meta.env.VITE_RISU_LITE === 'TRUE') {
+            // Keep the same shell (and unsent draft) in both orientations, even on a landscape launch.
+            const mobileWidth = isIOS() ? Math.min(window.innerWidth, screen.width, screen.height) : window.innerWidth
+            if ((db.betaMobileGUI && mobileWidth <= 800) || import.meta.env.VITE_RISU_LITE === 'TRUE') {
                 initMobileGesture()
                 MobileGUI.set(true)
-            }
-            if (isIosSafariBrowser(navigator.userAgent, navigator.maxTouchPoints, (navigator as Navigator & { standalone?: boolean }).standalone === true)) {
-                startIosScrollRest(window, document.documentElement)
             }
             await makeColdData()
             await rapidCBSInit
@@ -280,20 +277,6 @@ export async function loadData() {
     }
 }
 
-
-/**
- * Registers the service worker and initializes it.
- */
-async function registerSw() {
-    await navigator.serviceWorker.register("/sw.js", {
-        scope: "/"
-    });
-    await sleep(100);
-    const da = await fetch('/sw/init');
-    if (!(da.status >= 200 && da.status < 300)) {
-        location.reload();
-    }
-}
 
 /**
  * Updates the error handling by adding custom handlers for errors and unhandled promise rejections.

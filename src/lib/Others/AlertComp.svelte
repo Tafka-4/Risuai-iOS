@@ -219,8 +219,8 @@
 }}></svelte:window>
 
 {#if $alertStore.type !== 'none' &&  $alertStore.type !== 'toast' &&  $alertStore.type !== 'cardexport' && $alertStore.type !== 'branches' && $alertStore.type !== 'selectModule' && $alertStore.type !== 'pukmakkurit' && $alertStore.type !== 'requestlogs'}
-    <div class="absolute w-full h-full z-1100 bg-black/50 flex justify-center items-center" class:vis={ $alertStore.type === 'wait2'}>
-        <div class="bg-darkbg p-4 break-any rounded-md flex flex-col max-w-3xl  max-h-full overflow-y-auto">
+    <div class="absolute w-full h-full z-1100 bg-black/50 flex justify-center items-center" class:vis={ $alertStore.type === 'wait2'} class:risu-dialog-overlay={$alertStore.type === 'input'}>
+        <div class="bg-darkbg p-4 break-any rounded-md flex flex-col max-w-3xl max-h-full overflow-y-auto" class:input-dialog={$alertStore.type === 'input'}>
             {#if $alertStore.type === 'error'}
                 <h2 class="text-red-700 mt-0 mb-2 w-40 max-w-full">Error</h2>
             {:else if $alertStore.type === 'ask'}
@@ -241,29 +241,17 @@
                     </span>
                 </div>
             {:else if $alertStore.type === 'tos'}
-                <!-- svelte-ignore a11y_missing_attribute -->
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-
-                <div class="text-textcolor">
-                    You should accept
-                    <a role="button" tabindex="0" class="text-green-600 hover:text-green-500 transition-colors duration-200 cursor-pointer" onclick={() => {
-                        openURL('https://account.sionyw.com/terms')
-                    }}>Terms of Service</a>
-
-                    and
-
-                    <a role="button" tabindex="0" class="text-green-600 hover:text-green-500 transition-colors duration-200 cursor-pointer" onclick={() => {
-                        openURL('https://account.sionyw.com/privacy')
-                    }}>Privacy Policy</a>
-
-                    to continue
-                </div>
-
-                {#if localStorage.getItem('tos2') && Date.now() - new Date('2026-05-15').getTime() < 0}
-                    <div class="text-gray-500 mt-4 text-sm">
-                        You can still continue using Risuai using original terms until {new Date('2026-05-15').toLocaleDateString()}.
+                <div class="max-w-sm text-textcolor">
+                    <p>{language.termsNotice}</p>
+                    <div class="flex flex-wrap gap-x-4 mt-2">
+                        <button class="min-h-11 underline underline-offset-4" onclick={() => openURL('https://account.sionyw.com/terms')}>
+                            {language.termsOfService}
+                        </button>
+                        <button class="min-h-11 underline underline-offset-4" onclick={() => openURL('https://account.sionyw.com/privacy')}>
+                            {language.privacyPolicy}
+                        </button>
                     </div>
-                {/if}
+                </div>
             {:else if $alertStore.type === 'pluginconfirm'}
                 {@const parts = $alertStore.msg.split('\n\n')}
                 {@const mainPart = parts[0]}
@@ -283,7 +271,7 @@
                     <p class="confirm-message">{confirmMessage}</p>
                 </div>
             {:else if $alertStore.type !== 'select' && $alertStore.type !== 'requestdata' && $alertStore.type !== 'addchar' && $alertStore.type !== 'hypaV2' && $alertStore.type !== 'chatOptions'}
-                <span class="text-gray-300 whitespace-pre-wrap">{$alertStore.msg}</span>
+                <span class="text-gray-300 whitespace-pre-wrap" class:overflow-y-auto={$alertStore.type === 'input'}>{$alertStore.msg}</span>
                 {#if $alertStore.submsg && $alertStore.type !== 'progress'}
                     <span class="text-gray-500 text-sm">{$alertStore.submsg}</span>
                 {/if}
@@ -342,20 +330,14 @@
                         })
                     }}>NO</Button>
                 </div>
-            {:else if $alertStore.type === 'tos' && (import.meta.env.VITE_RISU_LEGAL_CONFIGURED || globalThis.__RISU_LEGAL_CONFIGURED__)}
-                <div class="flex gap-2 w-full">
-                    <Button className="mt-4 grow" onclick={() => {
-                        alertStore.set({
-                            type: 'none',
-                            msg: 'yes'
-                        })
-                    }}>Accept</Button>
-                    <Button styled={'outlined'} className="mt-4 grow" onclick={() => {
-                        alertStore.set({
-                            type: 'none',
-                            msg: 'no'
-                        })
-                    }}>Do not Accept</Button>
+            {:else if $alertStore.type === 'tos'}
+                <div class="flex flex-wrap gap-2 w-full mt-4">
+                    <Button className="min-h-11 grow" onclick={() => alertStore.set({ type: 'none', msg: 'yes' })}>
+                        {language.acceptTerms}
+                    </Button>
+                    <Button styled="outlined" className="min-h-11 grow" onclick={() => alertStore.set({ type: 'none', msg: 'no' })}>
+                        {language.declineTerms}
+                    </Button>
                 </div>
             {:else if $alertStore.type === 'select'}
                 {@const hasDisplay = $alertStore.msg.startsWith('__DISPLAY__')}
@@ -389,8 +371,8 @@
                     })
                 }}>OK</Button>
             {:else if $alertStore.type === 'input'}
-                <TextInput value={$alertStore.defaultValue} id="alert-input" autocomplete="off" marginTop list="alert-input-list" />
-                <Button className="mt-4" onclick={() => {
+                <TextInput value={$alertStore.defaultValue} className="shrink-0" id="alert-input" autocomplete="off" marginTop list="alert-input-list" />
+                <Button className="mt-4 shrink-0" onclick={() => {
                     alertStore.set({
                         type: 'none',
                         //@ts-expect-error 'value' doesn't exist on Element, but target is HTMLInputElement here
@@ -948,7 +930,7 @@
 {:else if $alertStore.type === 'requestlogs'}
     {@const logs = getFetchLogs()}
     <div class="fixed inset-0 z-50 bg-black/80 flex justify-center items-start overflow-y-auto p-4">
-        <div class="bg-darkbg rounded-lg w-full max-w-4xl my-4 flex flex-col max-h-[90vh]">
+        <div class="bg-darkbg rounded-lg w-full max-w-4xl my-4 flex flex-col max-h-[90%]">
             <div class="flex items-center justify-between p-4 border-b border-darkborderc sticky top-0 bg-darkbg z-10">
                 <h1 class="text-xl font-bold text-textcolor">{language.ShowLog}</h1>
                 <div class="flex items-center gap-2">
@@ -1090,6 +1072,22 @@
 {/if}
 
 <style>
+    @container risu-dialog (height < 16rem) {
+        .input-dialog {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-rows: auto minmax(0, 1fr) auto;
+            column-gap: 0.5rem;
+            padding: 0.5rem;
+        }
+        .input-dialog > h2, .input-dialog > span {
+            grid-column: 1 / -1;
+        }
+        .input-dialog :global(#alert-input) {
+            min-width: 0;
+        }
+    }
+
     .plugin-confirm-content .plugin-name {
         font-size: 1.25rem;
         font-weight: bold;

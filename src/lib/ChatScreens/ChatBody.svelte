@@ -3,7 +3,7 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { sleep } from "src/ts/util"
     import { alertError } from "../../ts/alert"
-    import { addMetadataToElement, getDistance, ParseMarkdown, postTranslationParse, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
+    import { addMetadataToElement, getDistance, normalizeAssetName, ParseMarkdown, postTranslationParse, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, translateHTML } from "../../ts/translator/translator"
     import { getModuleAssets } from "src/ts/process/modules";
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
@@ -195,18 +195,18 @@
             const assets = getModuleAssets().concat(currentCharacter.additionalAssets ?? [])
             const normalizedAssets = assets.map((asset) => {
                 return {
-                    name: asset[0].toLocaleLowerCase(),
+                    name: normalizeAssetName(asset[0]),
                     path: asset[1]
                 }
             })
             const exactAssets = new Map(normalizedAssets.map((asset) => [asset.name, asset.path]))
 
             imgs.forEach(async (img) => {
-                const name = img.getAttribute('src')?.toLocaleLowerCase() || ''
-                console.log(name)
+                const original = img.getAttribute('src')
+                const name = normalizeAssetName(original ?? '')
 
                 if(
-                    name.length > 200 ||
+                    !name || name.length > 200 ||
                     name.includes(':')
                 ){
                     img.setAttribute('noimage', 'true')
@@ -214,11 +214,12 @@
                 }
                 
                 const foundAsset = exactAssets.get(name)
-                console.log('Checking image:', name, 'Assets:', assets)
                 if(foundAsset){
+                    const src = await getFileSrc(foundAsset)
+                    if (!src || img.getAttribute('src') !== original) return
                     img.classList.add('root-loaded-image')
                     img.classList.add('root-loaded-image-' + styl)
-                    img.src = await getFileSrc(foundAsset)
+                    img.src = src
                     return
                 }
 
@@ -242,10 +243,8 @@
                 }
                 if(currentFound){
                     const got = await getFileSrc(currentFound)
-                    const name2 = img.getAttribute('src')?.toLocaleLowerCase() || ''
-                    if(name === name2){
-                        img.setAttribute('src', got)
-                    }
+                    if (!got || img.getAttribute('src') !== original) return
+                    img.setAttribute('src', got)
 
                     if(img.classList.length === 0){
                         img.classList.add('root-loaded-image')

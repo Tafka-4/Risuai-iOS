@@ -292,12 +292,87 @@ html.risu-ios-rest body {
   overscroll-behavior-y: none;
 }
 
-/* The app stands fixed, so the document's 1px of travel never moves what is on screen */
-html.risu-ios-rest #app {
+/* Keep native scrolling and text selection, without page zoom on repeated taps. */
+@media (pointer: coarse) {
+  html, #app {
+    touch-action: manipulation;
+    touch-action: pan-x pan-y;
+  }
+}
+
+/* Keep fixed overlays and the sidebar inside the same safe rectangle as the chat.
+   Safari's 1px document travel above must not move the app. Standalone has no such scroll. */
+html.risu-ios #app {
+  --risu-safe-top: env(safe-area-inset-top, 0px);
+  --risu-safe-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--risu-obscured-height, 0px)));
+  --risu-safe-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  --risu-safe-height: calc(var(--risu-visual-height, 100dvh) - var(--risu-safe-top) - var(--risu-safe-bottom));
   position: fixed;
-  inset: 0;
-  width: auto;
-  height: auto;
+  contain: layout;
+  top: calc(var(--risu-visual-top, 0px) + var(--risu-safe-top));
+  left: env(safe-area-inset-left, 0px);
+  width: var(--risu-safe-width);
+  height: var(--risu-safe-height);
+  max-height: calc(var(--risu-height-size) - var(--risu-safe-top) - var(--risu-safe-bottom));
+  -webkit-text-size-adjust: 100%;
+}
+
+html:not(.risu-ios) #app {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+/* Reserve room for the scrollable body and actions on a landscape keyboard. */
+.risu-dialog-overlay {
+  container: risu-dialog / size;
+}
+
+@container risu-dialog (height < 16rem) {
+  .risu-dialog-card {
+    max-height: 100%;
+  }
+
+  .risu-dialog-card > div {
+    padding-block: 0.25rem;
+  }
+}
+
+/* The composer and its buttons share an inline scrollHeight. Cap the whole row,
+   not just the field, so a long draft scrolls without hiding the send button. */
+html.risu-ios .default-chat-screen {
+  --risu-composer-limit: max(3rem, calc(var(--risu-safe-height) * 0.35));
+}
+
+html.risu-ios .default-chat-screen .risu-chat-input-bar > :not(.risu-chat-menu),
+html.risu-ios #messageInputTranslate {
+  min-height: 44px;
+  max-height: var(--risu-composer-limit);
+}
+
+html.risu-ios .default-chat-screen .risu-chat-input-bar > button {
+  min-width: 44px;
+}
+
+html.risu-ios .default-chat-screen .risu-chat-input-bar > textarea,
+html.risu-ios #messageInputTranslate {
+  overflow-y: auto;
+  font-size: max(16px, 1rem);
+}
+
+/* Keep long message and translation edits scrollable inside the visible chat. */
+html.risu-ios .message-edit-area {
+  max-height: max(3rem, calc(var(--risu-safe-height) * 0.55));
+  overflow-y: auto;
+}
+
+html.risu-ios .risu-chat-input-bar {
+  flex-shrink: 0;
+}
+
+html.risu-ios .risu-chat-menu {
+  max-height: calc(100% - 4.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .chattext p {
@@ -578,6 +653,15 @@ html.risu-ios-rest #app {
   max-width: calc(100% - 0.5rem);
   word-break: normal;
   overflow-wrap: anywhere;
+}
+
+/* Let fixed-width bot cards shrink before they push the whole chat sideways.
+   Explicit limits in the card's own stylesheet still take precedence. */
+@media (pointer: coarse), (max-width: 640px) {
+  :where(.chat-width.chattext > div, .chat-width.chattext > section, .chat-width.chattext > article,
+    .chat-width.chattext > figure, .chat-width.chattext > details, .chat-width.chattext > table) {
+    max-width: 100%;
+  }
 }
 
 .chat-message-container .dyna-icon {

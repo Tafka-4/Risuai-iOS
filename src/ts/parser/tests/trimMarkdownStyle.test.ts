@@ -80,6 +80,52 @@ describe('trimMarkdown style handling', () => {
         expect(out).toContain('<div class="x-risu-mybox">hello</div>')
     })
 
+    it.each(['normal', 'back'] as const)('keeps attributed styles and media conditions in %s mode', async mode => {
+        const input = `<style></style><STYLE type="text/css" media="screen and (width > 320px)">
+            .card { background-image: url("blob:https://example.com/image-1"); }
+        </Style ><div class="card">hello</div>`
+        const body = parse(await ParseMarkdown(input, null, mode))
+        const style = body.querySelector('style[media]')
+        expect(style?.getAttribute('media')).toBe('screen and (width > 320px)')
+        expect(style?.textContent).toContain('.chattext .x-risu-card{background-image:url("blob:https://example.com/image-1")')
+    })
+
+    it('scopes each selector through grouped mobile rules without modifying keyframes', async () => {
+        const input = `<style>
+            @layer base, cards;
+            @layer cards {
+                @supports selector(:has(*)) {
+                    @media (width <= 480px){#deck:has(> .badge), .card:is(.active,.selected){color:red}}
+                }
+                @starting-style { .card { opacity: 0 } }
+                @keyframes appear { from { opacity:0 } to { opacity:1 } }
+            }
+        </style>`
+        const css = parse(await ParseMarkdown(input, null, 'back')).querySelector('style')?.textContent
+        expect(css).toContain('@media (width <= 480px){.chattext #deck:has(> .x-risu-badge),.chattext .x-risu-card:is(.x-risu-active,.x-risu-selected)')
+        expect(css).toContain('@starting-style{.chattext .x-risu-card{opacity:0;}}')
+        expect(css).toContain('@keyframes appear{from{opacity:0;}to{opacity:1;}}')
+    })
+
+    it('keeps class selectors in sync with multiline HTML classes and attribute selectors', async () => {
+        const input = `<style>
+            [class^="card-"][class*=" label"].hljs-title { color:red }
+            :is([class~="focus"], .other).x-risu-active[class$="active"] { color:blue }
+            [class="card-item label"] { color:green }
+        </style><div class="card-item label hljs-title\tfocus\nactive">a</div><div class="card-item label">b</div>`
+        const body = parse(await ParseMarkdown(input, null, 'back'))
+        body.className = 'chattext'
+        const selectors = body.querySelector('style')!.textContent.matchAll(/([^{}]+)\{[^}]*\}/g)
+        const matches = Array.from(selectors, ([, selector]) => body.querySelector(selector)?.textContent)
+        expect(matches).toEqual(['a', 'a', 'b'])
+    })
+
+    it('still evaluates CBS in styles with asset URLs', async () => {
+        const input = `<style type="text/css">{{#if 1}}.hero { background: url("asset://localhost/poster.webp") }{{/}}</style>`
+        const body = parse(await ParseMarkdown(input, null, 'back'))
+        expect(body.querySelector('style')?.textContent).toContain('.chattext .x-risu-hero{background:url("asset://localhost/poster.webp")')
+    })
+
     it('keeps styles whose CSS contains an svg data uri', async () => {
         const input = `<style>.bg { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><circle r='4'/></svg>"); }</style><div class="bg">x</div>`
         const out = await ParseMarkdown(input, null, 'back')

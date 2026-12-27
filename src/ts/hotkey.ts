@@ -381,7 +381,13 @@ function focusQuery(query:string){
 export function initMobileGesture(){
     let pressingPointers = new Map<number, {x:number, y:number}>()
 
+    document.addEventListener('touchcancel', () => pressingPointers.clear(), { passive: true })
     document.addEventListener('touchstart', (ev) => {
+        // A pinch must not be interpreted as two opposing navigation swipes.
+        if (ev.touches.length !== 1) {
+            pressingPointers.clear()
+            return
+        }
         for(const touch of ev.changedTouches){
             const ele = touch.target as HTMLElement
             if(ele.tagName === 'BUTTON' || ele.tagName === 'INPUT' || ele.tagName === 'SELECT' || ele.tagName === 'TEXTAREA'){

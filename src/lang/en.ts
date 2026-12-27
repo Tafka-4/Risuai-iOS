@@ -1,4 +1,9 @@
 export const languageEnglish = {
+    termsNotice: "To continue, review and accept the Terms of Service and Privacy Policy.",
+    termsOfService: "Terms of Service",
+    privacyPolicy: "Privacy Policy",
+    acceptTerms: "Accept",
+    declineTerms: "Do not accept",
     formating: {
         main: "Main Prompt",
         jailbreak: "Jailbreak Prompt",

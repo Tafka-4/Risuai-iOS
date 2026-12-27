@@ -84,7 +84,7 @@ function hideElementImages(node:Element, tagName:string){
         }
     }
     else if(tagName === 'style'){
-        // Raw <style> blocks that skipped encodeStyle, e.g. <style type="text/css">
+        // Raw <style> blocks passed directly to trimMarkdown, e.g. after translation
         node.textContent = hideStyleSheetImages(node.textContent ?? '')
     }
 }
@@ -116,6 +116,12 @@ function hideAttributeImage(node:Element, data:{attrName:string, attrValue:strin
     return false
 }
 
+// HTML class tokens are separated by ASCII whitespace, not just spaces.
+const classToken = /[^ \t\n\f\r]+/g
+function chatClassName(name:string){
+    return name.startsWith('hljs') || name.startsWith('x-risu-') ? name : 'x-risu-' + name
+}
+
 DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
     if(DBState.db?.hideAllImages && hideAttributeImage(node, data)){
         return
@@ -123,15 +129,7 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
     switch(data.attrName){
         case 'class':{
             if(data.attrValue){
-                data.attrValue = data.attrValue.split(' ').map((v) => {
-                    if(v.startsWith('hljs')){
-                        return v
-                    }
-                    if(v.startsWith('x-risu-')){
-                        return v
-                    }
-                    return "x-risu-" + v
-                }).join(' ')
+                data.attrValue = data.attrValue.replace(classToken, chatClassName)
             }
             break
         }
@@ -449,7 +447,8 @@ export const assetRegex = /{{(raw|path|img|image|video|audio|bgm|bg|emotion|asse
 
 function getAssetSrc(assetArr: string[][], assetPaths: AssetPaths) {
     for (const asset of assetArr) {
-        const key = asset[0].toLocaleLowerCase()
+        if (!asset[1]) continue
+        const key = normalizeAssetName(asset[0])
         assetPaths[key] ??= {
             srcPaths: [],
             ext: asset[2]
@@ -462,22 +461,15 @@ function getAssetSrc(assetArr: string[][], assetPaths: AssetPaths) {
 
 function getEmoSrc(emoArr: string[][], emoPaths: AssetPaths) {
     for (const emo of emoArr) {
-        emoPaths[emo[0].toLocaleLowerCase()] = {
+        emoPaths[normalizeAssetName(emo[0])] = {
             srcPaths: [emo[1]]
         }
     }
 }
 
-const fileSrcCache = new Map<string, string>()
-
-async function getFileSrcCached(path:string){
-    let cached = fileSrcCache.get(path)
-    if(cached){
-        return cached
-    }
-    const src = await getFileSrc(path)
-    fileSrcCache.set(path, src)
-    return src
+// File pickers and imported cards can use different Unicode forms for the same name.
+export function normalizeAssetName(name: string) {
+    return name.trim().normalize('NFC').toLowerCase()
 }
 
 type AssetPaths = {[key:string]:{
@@ -485,35 +477,20 @@ type AssetPaths = {[key:string]:{
     ext?:string
 }}
 
-let assetsCache: AssetPaths | null = null
-let emoAssetsCache: AssetPaths | null = null
-
-export function resetAssetsCache(charAssets: string[][], emoAssets: string[][], moduleAssets: string[][]) {
-    const assetPaths: AssetPaths = {}
-    const charEmoPaths: AssetPaths = {}
-
-    getAssetSrc(charAssets, assetPaths)
-    getAssetSrc(moduleAssets, assetPaths)
-    getEmoSrc(emoAssets, charEmoPaths)
-
-    assetsCache = assetPaths
-    emoAssetsCache = charEmoPaths
+function indexAssets(char: character | simpleCharacterArgument) {
+    const assetPaths: AssetPaths = Object.create(null)
+    const emoPaths: AssetPaths = Object.create(null)
+    getAssetSrc(char.additionalAssets ?? [], assetPaths)
+    getAssetSrc(getModuleAssets(), assetPaths)
+    getEmoSrc(char.emotionImages ?? [], emoPaths)
+    return { chaId: char.chaId, assetPaths, emoPaths }
 }
 
-$effect.root(() => {
-    $effect(() => {
-        const charId = selIdState.selId
-        const char = DBState.db.characters?.[charId]
-        if (!char || char.type !== 'character') {
-            return
-        }
-
-        const charAssets = char.additionalAssets ?? []
-        const emoAssets = char.emotionImages ?? []
-        const moduleAssets = getModuleAssets()
-
-        resetAssetsCache(charAssets, emoAssets, moduleAssets)
-    })
+// Resolve on demand so the first render after an import or chat switch cannot
+// observe the previous effect's asset table.
+const selectedAssets = $derived.by(() => {
+    const char = DBState.db.characters?.[selIdState.selId]
+    return char?.type === 'character' ? indexAssets(char) : null
 })
 
 const imageCBS = ['img', 'image', 'emotion', 'asset', 'bg', 'raw', 'path', 'source']
@@ -522,18 +499,15 @@ const videoExtensions = ['mp4', 'webm', 'avi', 'm4p', 'm4v']
 async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|character, mode:'normal'|'back', arg:{ch:number}){
     const assetWidthString = (DBState.db.assetWidth && DBState.db.assetWidth !== -1 || DBState.db.assetWidth === 0) ? `max-width:${DBState.db.assetWidth}rem;` : ''
 
-    if (char.type === 'character' && (!assetsCache || !emoAssetsCache)) {
-        resetAssetsCache(char.additionalAssets ?? [], char.emotionImages, getModuleAssets())
-    }
-
-    const assetPaths = assetsCache ?? {}
-    const emoPaths = emoAssetsCache ?? {}
+    if (!data.includes('{{')) return data
+    const { assetPaths, emoPaths } = selectedAssets && selectedAssets.chaId === char.chaId
+        ? selectedAssets : indexAssets(char)
 
     let needsSourceAccess = false
     let cx: number|null = null
 
     data = await replaceAsync(data, assetRegex, async (full:string, type:string, name:string) => {
-        name = name.toLocaleLowerCase()
+        name = normalizeAssetName(name)
 
         // Swap image-related assets for the hidden image placeholder when hideAllImages is enabled.
         // raw, path and source are bare urls that end up in src attributes or CSS url()s
@@ -554,7 +528,7 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
 
         if(type === 'emotion'){
             const srcPath = emoPaths?.[name]?.srcPaths?.[0]
-            const path = srcPath ? await getFileSrcCached(srcPath) : null
+            const path = srcPath ? await getFileSrc(srcPath) : null
             if(!path){
                 return ''
             }
@@ -580,9 +554,7 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
                 return ''
             }
 
-            if(assetPaths){
-                match = getClosestMatch(char, name, assetPaths)
-            }
+            match = getClosestMatch(name, assetPaths)
 
             if(!match){
                 return ''
@@ -600,7 +572,8 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
             pSrc = match.srcPaths[selIndex]
         }
 
-        const p = await getFileSrcCached(pSrc)
+        const p = await getFileSrc(pSrc)
+        if (!p) return ''
         switch(type){
             case 'raw':
             case 'path':
@@ -647,36 +620,23 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
     return data
 }
 
-function getClosestMatch(char: simpleCharacterArgument|character, name:string, assetPaths:AssetPaths){   
-    if(!char.additionalAssets) return null
-
-    let closest = ''
-    let closestDist = 999999
-    let targetPath = ''
-    let targetExt = ''
-
+function getClosestMatch(name: string, assetPaths: AssetPaths) {
     const trimmedName = trimmer(name)
-    for(const asset of char.additionalAssets) {
-        const key = asset[0].toLocaleLowerCase()
-        const dist = getDistance(trimmedName, trimmer(key))
-        if(dist < closestDist){
-            closest = key
-            closestDist = dist
-            targetPath = asset[1]
-            targetExt = asset[2]
+    let bestDistance = DBState.db.assetMaxDifference
+    let match: AssetPaths[string] | null = null
+    // Search the same names as exact lookup, including module-only characters.
+    // Keep the first candidate on ties and don't overwrite duplicate variants.
+    for (const key in assetPaths) {
+        const candidate = trimmer(key)
+        if (Math.abs(trimmedName.length - candidate.length) > bestDistance) continue
+        if (candidate === trimmedName) return assetPaths[key]
+        const distance = getDistance(trimmedName, candidate)
+        if (distance <= bestDistance && (!match || distance < bestDistance)) {
+            match = assetPaths[key]
+            bestDistance = distance
         }
     }
-    
-    if(closestDist > DBState.db.assetMaxDifference){
-        return null
-    }
-
-    assetPaths[closest] = {
-        srcPaths: [targetPath],
-        ext: targetExt
-    }
-
-    return assetPaths[closest]
+    return match
 }
 
 //Levenshtein distance, new with 1d array
@@ -702,14 +662,8 @@ export function getDistance(a:string, b:string) {
 }
 
 function trimmer(str:string){
-    const ext = ['webp', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'avi', 'm4p', 'm4v', 'mp3', 'wav', 'ogg']
-    for(const e of ext){
-        if(str.endsWith('.' + e)){
-            str = str.substring(0, str.length - e.length - 1)
-        }
-    }
-
-    return str.trim().replace(/[_ -.]/g, '')
+    return str.replace(/\.(?:webp|png|jpg|jpeg|gif|avif|bmp|mp4|webm|avi|m4p|m4v|mp3|wav|ogg)$/, '')
+        .trim().replace(/[_ .-]/g, '')
 }
 
 const blobUrlCache = new Map<string, string>()
@@ -893,6 +847,13 @@ export function trimMarkdown(
             continue
         }
         const style = root.ownerDocument.createElement('style')
+        // Keep media conditions and non-CSS types without copying unrelated attributes.
+        for(const name of styleAttributes){
+            const value = el.getAttribute(name)
+            if(value !== null){
+                style.setAttribute(name, value)
+            }
+        }
         // <style> is RAWTEXT, so '</style' is the only sequence that can end the
         // block early and leak the rest of the CSS as markup once this string is
         // parsed again ('\/' is still '/' inside CSS).
@@ -1006,46 +967,56 @@ export function parseMarkdownSafe(data:string, arg:{
 }
 
 
-const styleRegex = /\<style\>(.+?)\<\/style\>/gms
+const styleAttributes = ['media', 'type']
+// Keep attributes on the placeholder for DOMPurify to parse. A quoted media
+// query can contain '>', and an empty block must not swallow the next one.
+const styleRegex = /<style(?=[\s/>])((?:[^"'>]|"[^"]*"|'[^']*')*)>(.*?)<\/style\s*>/gis
 function encodeStyle(txt:string){
-    return txt.replaceAll(styleRegex, (f, c1) => {
-        return "<risu-style>" + Buffer.from(c1).toString('hex') + "</risu-style>"
+    return txt.replaceAll(styleRegex, (_, attrs:string, body:string) => {
+        return `<risu-style${attrs}>${Buffer.from(body).toString('hex')}</risu-style>`
     })
 }
 
+const chatSelector = cssSelectorParser(root => {
+    root.walk(node => {
+        if(node.type === 'class'){
+            node.value = chatClassName(node.value)
+        }
+        else if(node.type === 'attribute' && node.attribute.toLowerCase() === 'class' && node.value){
+            const value = node.value.replace(classToken, (name, offset) => {
+                // A suffix or substring can start mid-token. Only a preceding
+                // space guarantees a class boundary for these operators.
+                if(!offset && (node.operator === '$=' || node.operator === '*=')){
+                    return name
+                }
+                return chatClassName(name)
+            })
+            if(value !== node.value){
+                node.setValue(value, { quoteMark: node.quoteMark })
+            }
+        }
+    })
+})
+
 function decodeStyleRule(rule:CssAtRuleAST){
     if(rule.type === 'rule'){
-        if(rule.selectors){
-            for(let i=0;i<rule.selectors.length;i++){
-                let slt:string = rule.selectors[i]
-                if(slt){
-
-                    const parser = cssSelectorParser((root) => {
-                        root.walkClasses((classes) => {
-                            if(classes.type === 'class' && !classes.value.startsWith('x-risu-')){
-                                classes.value = 'x-risu-' + classes.value
-                            }
-                        })
-                    })
-
-                    slt = parser.processSync(slt)
-
-                    rule.selectors[i] = ".chattext " + slt
-                }
+        for(let i=0;i<rule.selectors.length;i++){
+            const selector = rule.selectors[i]
+            if(selector){
+                rule.selectors[i] = '.chattext ' + chatSelector.processSync(selector)
             }
         }
     }
-    if(rule.type === 'media' || rule.type === 'supports' || rule.type === 'document' || rule.type === 'host' || rule.type === 'container' ){
-        for(let i=0;i<rule.rules.length;i++){
-            rule.rules[i] = decodeStyleRule(rule.rules[i])
+    else if('rules' in rule && rule.rules){
+        // All grouping rules, including @layer blocks and @starting-style.
+        // Keyframe steps aren't selectors and live in a separate keyframes list.
+        for(const child of rule.rules){
+            decodeStyleRule(child)
         }
     }
-    if(rule.type === 'import'){
-       if(rule.import.startsWith('data:')){
-            rule.import = 'data:,'
-       }
+    else if(rule.type === 'import' && rule.import.startsWith('data:')){
+        rule.import = 'data:,'
     }
-    return rule
 }
 
 /**
@@ -1057,17 +1028,17 @@ function decodeStyleRule(rule:CssAtRuleAST){
 function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
     try {
         let text = Buffer.from(hexText, 'hex').toString('utf-8')
-        text = risuChatParser(text)
+        // Static CSS like @media (...){#card{...}} would otherwise open a
+        // legacy {#...#} CBS block at the ID selector.
+        if(/\{\{|\{#if |<(?:user|char|bot)>/i.test(text)){
+            text = risuChatParser(text)
+        }
         const ast = css.parse(text)
-        const rules = ast?.stylesheet?.rules
-        if(rules){
-            for(let i=0;i<rules.length;i++){
-                rules[i] = decodeStyleRule(rules[i])
-                if(DBState.db?.hideAllImages){
-                    hideStyleRuleImages(rules[i])
-                }
+        for(const rule of ast.stylesheet.rules){
+            decodeStyleRule(rule)
+            if(DBState.db?.hideAllImages){
+                hideStyleRuleImages(rule)
             }
-            ast.stylesheet.rules = rules
         }
         return {
             css: css.stringify(ast, {

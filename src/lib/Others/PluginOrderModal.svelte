@@ -143,7 +143,7 @@
 
 <!-- Close only when the press also started on the backdrop; a drag released outside the window would otherwise close it. -->
 <div
-    class="fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
+    class="risu-dialog-overlay fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
     role="presentation"
     onpointerdown={(e) => {
         pressedBackdrop = e.target === e.currentTarget
@@ -152,7 +152,7 @@
         if (pressedBackdrop && e.target === e.currentTarget) onclose();
     }}
 >
-    <div class="bg-darkbg rounded-lg flex flex-col w-full max-w-lg max-h-[90vh] overflow-hidden shadow-xl">
+    <div class="risu-dialog-card bg-darkbg rounded-lg flex flex-col w-full max-w-lg max-h-[90%] overflow-hidden shadow-xl">
         <div class="flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0">
             <span class="flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90">
                 <ArrowUpDownIcon size={18} class="shrink-0" />

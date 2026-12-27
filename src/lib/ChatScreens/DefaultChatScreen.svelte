@@ -6,7 +6,7 @@
     import { tick } from 'svelte';
     import Chat from "./Chat.svelte";
     import { type Message } from "../../ts/storage/database.svelte";
-    import { DBState } from 'src/ts/stores.svelte';
+    import { DBState, SizeStore } from 'src/ts/stores.svelte';
     import { getCharImage } from "../../ts/characters";
     import { chatProcessStage, doingChat, sendChat } from "../../ts/process/index.svelte";
     import { sleep } from "../../ts/util";
@@ -487,7 +487,10 @@
         }
     }
 
-    $effect.pre(() => {
+    const viewportWidth = $derived($SizeStore.w)
+    $effect(() => {
+        // Re-measure wrapped drafts after rotation, not on keyboard-only height changes.
+        viewportWidth
         updateInputSizeAll()
     });
 

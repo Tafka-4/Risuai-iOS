@@ -1,6 +1,6 @@
 <script lang="ts">
     import { CheckIcon, XIcon } from '@lucide/svelte';
-    import { createEventDispatcher, onDestroy } from 'svelte';
+    import { createEventDispatcher, onDestroy, tick } from 'svelte';
     import { DBState } from 'src/ts/stores.svelte';
     import { language } from 'src/lang';
     import { 
@@ -153,9 +153,21 @@
         return wrapper;
     }
 
+    // The tools live on document.body, outside the fixed, keyboard-sized app.
+    function positionTools(wrapper: HTMLElement, left: number, top: number) {
+        const bounds = document.getElementById('app').getBoundingClientRect();
+        const width = 32 * 2 + 4;
+        wrapper.style.position = 'fixed';
+        wrapper.style.left = `${Math.max(bounds.left, Math.min(left, bounds.right - width))}px`;
+        wrapper.style.top = `${Math.max(bounds.top, Math.min(top, bounds.bottom - 32))}px`;
+        wrapper.style.display = 'flex';
+        wrapper.style.gap = '4px';
+        wrapper.style.zIndex = '1000';
+    }
+
     // Show/hide block edit button
     function showBlockButton(block: HTMLElement) {
-        if (currentHoveredBlock === block && blockButtonWrapper?.style.display === 'block') return;
+        if (currentHoveredBlock === block && blockButtonWrapper?.style.display === 'flex') return;
 
         currentHoveredBlock = block;
 
@@ -174,16 +186,8 @@
             document.body.appendChild(blockButtonWrapper);
         }
 
-        // Calculate button position (fixed to viewport)
-        // Place button at top-left of block
         const rect = block.getBoundingClientRect();
-        const buttonHeight = 32;
-        blockButtonWrapper.style.position = 'fixed';
-        blockButtonWrapper.style.top = `${rect.top - buttonHeight - 4}px`;
-        blockButtonWrapper.style.left = `${rect.left}px`;
-        blockButtonWrapper.style.display = 'flex';
-        blockButtonWrapper.style.gap = '4px';
-        blockButtonWrapper.style.zIndex = '1000';
+        positionTools(blockButtonWrapper, rect.left, rect.top - 36);
     }
 
     function hideBlockButton() {
@@ -204,16 +208,7 @@
             document.body.appendChild(dragButtonWrapper);
         }
 
-        // 72px: 2 buttons (32px*2) + gap(4px) + margin
-        const buttonTotalWidth = 72;
-        const centerX = (rect.left + rect.right) / 2;
-
-        dragButtonWrapper.style.position = 'fixed';
-        dragButtonWrapper.style.top = `${rect.bottom + 4}px`;
-        dragButtonWrapper.style.left = `${centerX - buttonTotalWidth / 2}px`;
-        dragButtonWrapper.style.display = 'flex';
-        dragButtonWrapper.style.gap = '4px';
-        dragButtonWrapper.style.zIndex = '1000';
+        positionTools(dragButtonWrapper, (rect.left + rect.right) / 2 - 34, rect.bottom + 4);
     }
 
     function hideDragButton() {
@@ -315,19 +310,11 @@
         editText = matchingState.sourceData.slice(match.start, match.end);
         isEditing = true;
 
-        // Focus textarea on next tick
-        setTimeout(() => {
-            if (textareaRef) {
-                textareaRef.focus();
-                adjustHeight();
-                setTimeout(() => {
-                    const buttonsEl = textareaRef.closest('.partial-edit-modal')?.querySelector('.partial-edit-buttons');
-                    if (buttonsEl) {
-                        (buttonsEl as HTMLElement).scrollIntoView({ behavior: 'instant', block: 'nearest' });
-                    }
-                }, 200);
-            }
-        }, 10);
+        tick().then(() => {
+            if (!textareaRef) return;
+            adjustHeight();
+            textareaRef.focus({ preventScroll: true });
+        });
     }
 
     // Select match from list
@@ -851,7 +838,9 @@
         padding: 20px;
         width: 50vw;
         max-width: 500px;
-        min-width: 320px;
+        min-width: min(320px, 100%);
+        max-height: 100%;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 16px;
@@ -883,7 +872,9 @@
         padding: 20px;
         width: 50vw;
         max-width: 1600px;
-        min-width: 400px;
+        min-width: min(400px, 100%);
+        max-height: 100%;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 12px;
@@ -957,12 +948,19 @@
         padding: 20px;
         width: 50vw;
         max-width: 1600px;
-        min-width: 400px;
-        max-height: 80vh;
+        min-width: min(400px, 100%);
+        max-height: 90%;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 12px;
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    }
+
+    :global(html.risu-ios) .partial-edit-modal {
+        max-height: 100%;
+        padding: 0.75rem;
+        gap: 0.5rem;
     }
 
     .partial-edit-header {
@@ -1003,8 +1001,8 @@
 
     .partial-edit-textarea {
         width: 100%;
-        min-height: 120px;
-        max-height: 50vh;
+        min-height: clamp(3rem, calc(var(--risu-safe-height, 100vh) - 10rem), 120px);
+        max-height: calc(var(--risu-safe-height, 100vh) * 0.5);
         padding: 12px;
         border: 1px solid var(--risu-theme-darkborderc, #ddd);
         border-radius: var(--radius-lg);
@@ -1066,8 +1064,9 @@
         padding: 20px;
         width: 50vw;
         max-width: 1200px;
-        min-width: 400px;
-        max-height: 80vh;
+        min-width: min(400px, 100%);
+        max-height: 90%;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 16px;
@@ -1102,7 +1101,7 @@
         flex-direction: column;
         gap: 12px;
         overflow-y: auto;
-        max-height: calc(80vh - 160px);
+        min-height: 3rem;
         padding: 4px;
     }
 

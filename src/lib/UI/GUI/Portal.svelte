@@ -7,7 +7,8 @@
         children: any;
     }
 
-	const { target: target = document.body, children }:Props = $props();
+    // Body-level dialogs bypass the iOS safe area and visual keyboard height.
+    const { target = document.querySelector<HTMLElement>('html.risu-ios #app') ?? document.body, children }: Props = $props();
 	
 	const context = getAllContexts();
 

@@ -11,7 +11,7 @@
     import Settings from './lib/Setting/Settings.svelte';
     import { showRealmInfoStore, importCharacterProcess } from './ts/characterCards';
     import { importPreset, getDatabase, setDatabase } from './ts/storage/database.svelte';
-    import { readModule } from './ts/process/modules';
+    import { importLegacyModule } from './ts/process/modules';
     import { alertNormal } from './ts/alert';
     import { language } from './lang';
     import RealmFrame from './lib/UI/Realm/RealmFrame.svelte';
@@ -40,6 +40,13 @@
     import { RISU_APP_INTERNAL_DRAG_TYPE, RISU_SIDEBAR_DRAG_TYPE } from './ts/dragTypes';
     import { startAuroraArt } from './ts/gui/auroraArt';
     import { ColorSchemeTypeStore } from './ts/gui/colorscheme';
+    import { onMount } from 'svelte';
+    import { isIOS, isInStandaloneMode, isLegalConfigured } from './ts/platform';
+    import { startIosViewport } from './ts/gui/iosViewport';
+
+    onMount(() => {
+        if (isIOS()) return startIosViewport(window, isInStandaloneMode)
+    })
 
 
   
@@ -51,6 +58,7 @@
     let keepAliveAudio: HTMLAudioElement | null = null
 
     const getMainDropEffect = (e:DragEvent): DataTransfer['dropEffect'] => {
+        if (!isLegalConfigured) return 'none'
         const types = Array.from(e.dataTransfer?.types ?? [])
         if(types.includes(RISU_SIDEBAR_DRAG_TYPE)){
             return 'none'
@@ -88,17 +96,10 @@
     e.preventDefault()
     e.dataTransfer.dropEffect = dropEffect
 }} ondragstart={markAppInternalDrag} ondrop={async (e) => {
-    const types = Array.from(e.dataTransfer.types ?? [])
-    if (types.includes(RISU_APP_INTERNAL_DRAG_TYPE) || types.includes(RISU_SIDEBAR_DRAG_TYPE)) {
-        e.preventDefault()
-        return
-    }
-    const file = e.dataTransfer.files[0]
-    if (!file) {
-        e.preventDefault()
-        return
-    }
     e.preventDefault()
+    if (getMainDropEffect(e) === 'none') return
+    const file = e.dataTransfer.files[0]
+    if (!file) return
     const name = file.name.toLowerCase()
 
     if (name.endsWith('.risup')) {
@@ -106,9 +107,9 @@
         await importPreset({ name: file.name, data })
         alertNormal(language.successImport)
     } else if (name.endsWith('.risum')) {
-        const module = await readModule(file)
-        DBState.db.modules.push(module)
-        alertNormal(language.successImport)
+        if (await importLegacyModule(file)) {
+            alertNormal(language.successImport)
+        }
     } else {
         await importCharacterProcess({
             name: file.name,
@@ -150,7 +151,7 @@
     }
 
 }}>
-    {#if !(import.meta.env.VITE_RISU_LEGAL_CONFIGURED || globalThis.__RISU_LEGAL_CONFIGURED__)}
+    {#if !isLegalConfigured}
         <Legal />
     {:else if aprilFools}
 

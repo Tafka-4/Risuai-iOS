@@ -322,24 +322,25 @@
 
 {#if fullCustom}
     <div
-        class="fixed inset-0 z-50 w-full h-dvh overflow-y-auto"
+        class="fixed inset-0 z-50"
         role="presentation"
-        bind:this={scrollContainer}
         onclick={(e) => {
             if (e.target === e.currentTarget) close();
         }}
     >
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-            class="chattext w-full min-h-full text-textcolor"
-            bind:this={htmlContainer}
-            onclick={onHTMLClick}
-            oninput={onHTMLInput}
-            onchange={onHTMLChange}
-            onsubmit={(e) => e.preventDefault()}
-        >
-            {@html renderedHTML}
+        <div class="absolute inset-x-0 top-0 overflow-y-auto {hasCustomCloseAction ? 'bottom-0' : 'bottom-20'}" bind:this={scrollContainer}>
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+                class="chattext w-full min-h-full text-textcolor"
+                bind:this={htmlContainer}
+                onclick={onHTMLClick}
+                oninput={onHTMLInput}
+                onchange={onHTMLChange}
+                onsubmit={(e) => e.preventDefault()}
+            >
+                {@html renderedHTML}
+            </div>
         </div>
 
         {#if preview}
@@ -369,13 +370,13 @@
     </div>
 {:else}
     <div
-        class="fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
+        class="risu-dialog-overlay fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
         role="presentation"
         onclick={(e) => {
             if (e.target === e.currentTarget) close();
         }}
     >
-        <div class="bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl">
+        <div class="risu-dialog-card bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90%] overflow-hidden shadow-xl">
             <div class="flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0">
                 <span class="flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90">
                     <CompassIcon size={18} class="shrink-0" />

@@ -1,3 +1,10 @@
+<script module lang="ts">
+    import { MediaQuery } from 'svelte/reactivity'
+
+    const narrowScreen = new MediaQuery('(width < 640px)')
+    const compactProfile = new MediaQuery('(width < 640px), (pointer: coarse) and (height < 640px)')
+</script>
+
 <script lang="ts">
     import { ArrowLeft, ArrowLeftRightIcon, ArrowRight, BookmarkIcon, BotIcon, CopyIcon, PowerOff, GitBranch, HamburgerIcon, LanguagesIcon, MenuIcon, PencilIcon, RefreshCcwIcon, SplitIcon, TrashIcon, UserIcon, Volume2Icon, Scissors } from "@lucide/svelte"
     import { aiLawApplies, changeChatTo, foldChatToMessage, getFileSrc, createChatCopyName } from "src/ts/globalApi.svelte"
@@ -297,7 +304,7 @@
 
     let actionPlacement = $derived(placeMessageActions({
         saved: DBState.db.messageActions,
-        narrow: window.innerWidth < 640,
+        narrow: narrowScreen.current,
         editing: editMode,
     }))
     let toolbarActions = $derived(actionPlacement.toolbar.filter(isActionAvailable))
@@ -587,7 +594,7 @@
         {@const totalLengthPointer = (idx > totalLength - 6) ? totalLength : 0}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span class="text chat-width chattext prose minw-0"
+        <span class="text chat-width chattext prose min-w-0"
             class:hidden={editTranslationMode}
             class:prose-invert={$ColorSchemeTypeStore}
             bind:this={bodyRoot}
@@ -1042,9 +1049,13 @@
 
 {#snippet senderIcon(options:{rounded?:boolean,styleFix?:string} = {})}
     {#if !blankMessage && !$HideIconStore}
-        {#if DBState.db.characters[selIdState.selId]?.chaId === "§playground"}
-        <div class="shadow-lg border-textcolor2 border flex justify-center items-center text-textcolor2" style={options?.styleFix ?? `height:${DBState.db.iconsize * 3.5 / 100}rem;width:${DBState.db.iconsize * 3.5 / 100}rem;min-width:${DBState.db.iconsize * 3.5 / 100}rem`}
-            class:rounded-md={options?.rounded} class:rounded-full={options?.rounded}>
+        {@const playground = DBState.db.characters[selIdState.selId]?.chaId === "§playground"}
+        {@const width = (compactProfile.current ? 2 : 3.5) * DBState.db.iconsize / 100}
+        {@const height = largePortrait && !options.rounded && !playground ? width / 0.75 : width}
+        {@const size = options.styleFix ?? `width:${width}rem;min-width:${width}rem;height:${height}rem`}
+        {#if playground}
+            <div class="shadow-lg border-textcolor2 border flex justify-center items-center text-textcolor2" style={size}
+                class:rounded-md={!options.rounded} class:rounded-full={options.rounded}>
                 {#if name === 'assistant'}
                     <BotIcon />
                 {:else}
@@ -1053,16 +1064,11 @@
             </div>
         {:else}
             {#await img}
-                <div class="shadow-lg bg-textcolor2" style={options?.styleFix ??`height:${DBState.db.iconsize * 3.5 / 100}rem;width:${DBState.db.iconsize * 3.5 / 100}rem;min-width:${DBState.db.iconsize * 3.5 / 100}rem`}
-                class:rounded-md={!options?.rounded} class:rounded-full={options?.rounded}></div>
-            {:then m}
-                {#if largePortrait && (!options?.rounded)}
-                    <div class="shadow-lg bg-textcolor2" style={m + (options?.styleFix ?? `height:${DBState.db.iconsize * 3.5 / 100 / 0.75}rem;width:${DBState.db.iconsize * 3.5 / 100}rem;min-width:${DBState.db.iconsize * 3.5 / 100}rem`)}
-                    class:rounded-md={!options?.rounded} class:rounded-full={options?.rounded}></div>
-                {:else}
-                    <div class="shadow-lg bg-textcolor2" style={m + (options?.styleFix ?? `height:${DBState.db.iconsize * 3.5 / 100}rem;width:${DBState.db.iconsize * 3.5 / 100}rem;min-width:${DBState.db.iconsize * 3.5 / 100}rem`)}
-                    class:rounded-md={!options?.rounded} class:rounded-full={options?.rounded}></div>
-                {/if}
+                <div class="shadow-lg bg-textcolor2" style={size}
+                    class:rounded-md={!options.rounded} class:rounded-full={options.rounded}></div>
+            {:then background}
+                <div class="shadow-lg bg-textcolor2" style={(background ?? '') + size}
+                    class:rounded-md={!options.rounded} class:rounded-full={options.rounded}></div>
             {/await}
         {/if}
     {/if}
@@ -1218,7 +1224,7 @@
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
      onclickcapture={handleButtonTriggerWithin}
      onsubmitcapture={handleFormTriggerWithin}>
-    <div class="text-textcolor mt-1 ml-4 mr-4 mb-1 p-2 bg-transparent grow border-t-gray-900 border-opacity/30 border-transparent flexium items-start max-w-full" >
+    <div class="text-textcolor mt-1 ml-4 mr-4 mb-1 p-2 bg-transparent grow border-t-gray-900 border-opacity/30 border-transparent flexium items-start min-w-0 max-w-full" >
         {#if DBState.db.theme === 'mobilechat' && !blankMessage}
             <div class={role === 'user' ? "flex items-start w-full justify-end" : "flex items-start"}>
                 {#if role !== 'user'}
@@ -1306,7 +1312,9 @@
             {/if}
         {:else}
             {@render senderIcon({rounded: DBState.db.roundIcons})}
-            <span class="flex flex-col ml-4 w-full max-w-full min-w-0 text-black">
+            <span class="flex flex-col w-full max-w-full min-w-0 text-black"
+                class:ml-2={!blankMessage && !$HideIconStore && compactProfile.current}
+                class:ml-4={!blankMessage && !$HideIconStore && !compactProfile.current}>
                 <div class="flexium items-center chat-width">
                     {#if DBState.db.characters[selIdState.selId]?.chaId === "§playground" && !blankMessage && DBState.db.characters[selIdState.selId]?.chats?.[DBState.db.characters[selIdState.selId]?.chatPage]?.message?.[idx]}
                         <span class="chat-width text-xl border-darkborderc flex items-center text-textcolor">

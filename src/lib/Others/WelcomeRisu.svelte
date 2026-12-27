@@ -79,8 +79,8 @@
         goTo(1)
     }
 
-    // on short screens like a landscape phone a pinned key input would crush the guide, so it scrolls with it instead
-    const shortScreen = new MediaQuery('max-height: 32rem')
+    // Don't summon a touch keyboard on entry, especially underneath the consent dialog.
+    const autoFocus = new MediaQuery('(pointer: fine) and (height > 32rem)')
 
     let scrollArea: HTMLElement | undefined = $state()
     let moreBelow = $state(false)
@@ -296,7 +296,7 @@
     });
 </script>
 
-<div class="relative h-full w-full overflow-hidden bg-bgcolor text-textcolor sm:p-3 lg:p-4">
+<div class="welcome relative h-full w-full overflow-hidden bg-bgcolor text-textcolor sm:p-3 lg:p-4">
     <div class="relative flex h-full w-full flex-col overflow-hidden sm:rounded-4xl">
         <WelcomeBackground />
         <div class="vignette pointer-events-none absolute inset-0"></div>
@@ -312,9 +312,9 @@
 
     <main class="relative z-10 flex min-h-0 flex-1 items-end">
         <!-- on desktop the modal is centered on 25% of the screen width and keeps a fixed height that scales with the screen -->
-        <div class="relative z-10 flex max-h-[78%] w-full flex-col rounded-t-4xl bg-darkbg shadow-2xl lg:absolute lg:left-1/4 lg:top-1/2 lg:h-[clamp(30rem,62%,40rem)] lg:max-h-[calc(100%-2.5rem)] lg:w-[clamp(26rem,32vw,36rem)] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-4xl">
+        <div class="welcome-panel relative z-10 flex max-h-[78%] w-full flex-col rounded-t-4xl bg-darkbg shadow-2xl lg:absolute lg:left-1/4 lg:top-1/2 lg:h-[clamp(30rem,62%,40rem)] lg:max-h-[calc(100%-2.5rem)] lg:w-[clamp(26rem,32vw,36rem)] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-4xl">
             <img src={Airisu} alt="" class="airisu pointer-events-none absolute bottom-full right-4 -mb-3 h-44 w-auto lg:hidden" draggable="false">
-            <div class="flex items-center justify-between px-7 pt-6">
+            <div class="progress-row flex shrink-0 items-center justify-between px-7 pt-6">
                 <button class="-ml-2 flex h-9 w-9 items-center justify-center rounded-full text-textcolor2 transition-colors hover:bg-textcolor/10 hover:text-textcolor disabled:invisible" disabled={step === 0 || step === 10} onclick={goBack} aria-label={language.goback}>
                     <ArrowLeft size={20} />
                 </button>
@@ -329,21 +329,19 @@
             {#key step}
                 <div class="flex min-h-0 flex-1 flex-col" in:fly={{ x: 16, duration: 300 }}>
                 <div class="relative flex min-h-0 flex-1 flex-col">
-                <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-7 pb-7 pt-4" bind:this={scrollArea} use:trackOverflow>
+                <div class="instructions flex min-h-0 flex-1 flex-col overflow-y-auto px-7 pt-4" class:pb-7={step !== 1} bind:this={scrollArea} use:trackOverflow>
                     <h1 class="text-center text-3xl font-bold leading-tight tracking-tight lg:text-[clamp(1.875rem,3.6vmin,2.75rem)]">{title}</h1>
                     <div class="mt-3 flex items-start justify-center gap-2 text-center text-textcolor2 lg:mt-4 lg:text-[clamp(1rem,1.9vmin,1.375rem)] lg:leading-relaxed">
                         <span>{speech}</span>
                     </div>
 
-                    <div class="mt-7 flex flex-col gap-3">
+                    <div class="flex flex-col gap-3" class:mt-7={step !== 1}>
                         {#if step === 0}
                             <div class="grid grid-cols-2 gap-2">
                                 {#each languages as lang}
                                     <button class="rounded-2xl bg-bgcolor px-4 py-3.5 font-medium transition-colors hover:bg-selected" onclick={() => selectLanguage(lang.code)}>{lang.label}</button>
                                 {/each}
                             </div>
-                        {:else if step === 1}
-                            {@render textInput('text', DBState.db.username || 'Name')}
                         {:else if step === 2}
                             {@render option(language.setup.setupMessageOption1, language.setup.setupMessageOption1Desc, true, () => goTo(3))}
                             {@render option(language.setup.setupMessageOption2, '', false, () => {
@@ -375,12 +373,6 @@
                                     <li class="rounded-2xl bg-bgcolor p-4 text-sm leading-relaxed">{@html renderMarkdown(item)}</li>
                                 {/each}
                             </ol>
-                            {#if shortScreen.current}
-                                <div class="pt-3">
-                                    <!-- no autofocus here, it would jump past the guide straight to the input -->
-                                    {@render textInput('password', 'sk-...', false)}
-                                </div>
-                            {/if}
                         {:else if step === 5}
                             {@render option(language.setup.chooseChatTypeOption1, language.setup.chooseChatTypeOption1Desc, false, () => {
                                 chatLang = 0
@@ -411,19 +403,19 @@
                                 chatMemorySelection = 3
                                 goTo(10)
                             })}
-                        {:else}
+                        {:else if step === 10}
                             <div class="flex justify-center py-6" in:fade={{ delay: 200 }}>
                                 <div class="h-8 w-8 animate-spin rounded-full border-2 border-textcolor/20 border-t-textcolor"></div>
                             </div>
                         {/if}
                     </div>
 
-                    {#if step !== 4 && step !== 10}
+                    {#if step !== 1 && step !== 4 && step !== 10}
                         <p class="mt-auto pt-6 text-center text-xs text-textcolor2">{step === 0 ? 'You can change it later in settings.' : language.setup.welcomeChangeLater}</p>
                     {/if}
                 </div>
                 {#if moreBelow}
-                    <div class="pointer-events-none absolute inset-x-0 bottom-0 flex h-16 items-end justify-center bg-linear-to-t from-darkbg via-darkbg/80 to-transparent pb-3 {step === 4 && !shortScreen.current ? '' : 'lg:rounded-b-4xl'}" transition:fade={{ duration: 150 }}>
+                    <div class="hint pointer-events-none absolute inset-x-0 bottom-0 flex h-16 items-end justify-center bg-linear-to-t from-darkbg via-darkbg/80 to-transparent pb-3 {step === 4 || step === 1 ? '' : 'lg:rounded-b-4xl'}" transition:fade={{ duration: 150 }}>
                         <!-- mouse shortcut only; the area itself scrolls with wheel, touch and keyboard -->
                         <button class="scroll-hint pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full bg-bgcolor text-textcolor2 shadow-lg transition-colors hover:bg-selected hover:text-textcolor" tabindex="-1" aria-hidden="true" onclick={scrollDown}>
                             <ChevronDown size={20} />
@@ -431,10 +423,13 @@
                     </div>
                 {/if}
                 </div>
-                {#if step === 4 && !shortScreen.current}
-                    <!-- kept outside the scroll area so the key input stays reachable under the long guide -->
-                    <div class="shrink-0 rounded-b-4xl px-7 pb-7 pt-4 shadow-[0_-12px_24px_-12px_rgb(0_0_0/0.4)]">
-                        {@render textInput('password', 'sk-...')}
+                {#if step === 1 || step === 4}
+                    <!-- Keep a single field mounted through keyboard resize and rotation. -->
+                    <div class="entry shrink-0 px-7 pb-7 {step === 1 ? 'pt-7' : 'pt-4 shadow-[0_-12px_24px_-12px_rgb(0_0_0/0.4)]'}">
+                        {@render textInput(step === 1 ? 'text' : 'password', step === 1 ? DBState.db.username || 'Name' : 'sk-...')}
+                        {#if step === 1}
+                            <p class="pt-6 text-center text-xs text-textcolor2">{language.setup.welcomeChangeLater}</p>
+                        {/if}
                     </div>
                 {/if}
                 </div>
@@ -453,11 +448,13 @@
     </button>
 {/snippet}
 
-{#snippet textInput(type: string, placeholder: string, focus = true)}
+{#snippet textInput(type: string, placeholder: string)}
     <!-- svelte-ignore a11y_autofocus -->
     <input class="w-full rounded-2xl bg-bgcolor px-5 py-4 text-center text-lg text-textcolor outline-hidden ring-textcolor/40 transition-shadow placeholder:text-textcolor2/50 focus:ring-2"
         bind:value={input}
-        autofocus={focus}
+        autofocus={autoFocus.current}
+        aria-label={title}
+        enterkeyhint="next"
         {type}
         {placeholder}
         onkeydown={(e) => {
@@ -473,6 +470,66 @@
 {/snippet}
 
 <style>
+    .welcome {
+        container: welcome / size;
+    }
+
+    /* A software keyboard changes the app's available height, not necessarily 100vh. */
+    @container welcome (height <= 34rem) {
+        header, .airisu, .entry p {
+            display: none;
+        }
+        .welcome-panel {
+            max-height: 100%;
+        }
+        .progress-row {
+            padding: 0.25rem 1rem 0;
+        }
+        .instructions {
+            padding: 0.5rem 1rem;
+        }
+        h1 {
+            font-size: 1.375rem;
+        }
+        .entry {
+            padding: 0.75rem 1rem;
+        }
+        .entry input, .entry button {
+            min-height: 44px;
+            padding-block: 0.5rem;
+        }
+    }
+
+    @container welcome (height <= 20rem) {
+        .entry {
+            display: flex;
+            gap: 0.75rem;
+            padding-block: 0.5rem;
+        }
+        .entry input {
+            min-width: 0;
+        }
+        .entry button {
+            width: auto;
+            margin: 0;
+            padding-inline: 1rem;
+            white-space: nowrap;
+        }
+        .hint {
+            display: none;
+        }
+    }
+
+    /* Landscape Safari can leave just one row above the keyboard accessory bar. */
+    @container welcome (height < 9rem) {
+        .welcome-panel:has(.entry) :is(.progress-row, .instructions) {
+            display: none;
+        }
+        .entry {
+            padding-block: 0.25rem;
+        }
+    }
+
     .vignette{
         background: radial-gradient(ellipse at 60% 45%, transparent 40%, rgb(0 0 0 / 0.5) 100%);
     }

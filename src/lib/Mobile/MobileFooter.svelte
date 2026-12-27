@@ -7,7 +7,7 @@
 </script>
 {#if $selectedCharID === -1}
 
-    <div class="w-full p-4 text-lg border-t border-t-darkborderc bg-darkbg flex items-center justify-center text-textcolor2">
+    <div class="w-full shrink-0 px-2 py-2 text-lg border-t border-t-darkborderc bg-darkbg flex items-center justify-evenly text-textcolor2">
         <button class="flex justify-center items-center flex-col gap-2 w-20" class:text-textcolor={$MobileGUIStack === 0} onclick={() => {
             MobileGUIStack.set(0)
         }}>
@@ -31,42 +31,42 @@
 {/if}
 
 {#if $selectedCharID !== -1 && $MobileSideBar === 2}
-    <div class="w-full p-4 text-lg border-t border-t-darkborderc bg-darkbg flex items-center justify-center text-textcolor2 truncate">
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 0} onclick={() => {
+    <div class="w-full shrink-0 p-2 text-lg border-t border-t-darkborderc bg-darkbg grid grid-cols-6 text-textcolor2">
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 0} onclick={() => {
             CharConfigSubMenu.set(0)
         }}>
             <UserIcon size={24} />
-            <span class="text-xs truncate max-w-16">{language.basicInfo}</span>
+            <span class="text-xs truncate max-w-full">{language.basicInfo}</span>
         </button>
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 1} onclick={() => {
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 1} onclick={() => {
             CharConfigSubMenu.set(1)
         }}>
             <SmileIcon size={24} />
-            <span class="text-xs truncate max-w-16">{language.characterDisplay}</span>
+            <span class="text-xs truncate max-w-full">{language.characterDisplay}</span>
         </button>
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 3} onclick={() => {
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 3} onclick={() => {
             CharConfigSubMenu.set(3)
         }}>
             <BookIcon size={24} />
-            <span class="text-xs truncate max-w-16">{language.loreBook}</span>
+            <span class="text-xs truncate max-w-full">{language.loreBook}</span>
         </button>
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 5} onclick={() => {
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 5} onclick={() => {
             CharConfigSubMenu.set(5)
         }}>
             <Volume2Icon size={24} />
-            <span class="text-xs truncate max-w-16">TTS</span>
+            <span class="text-xs truncate max-w-full">TTS</span>
         </button>
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 4} onclick={() => {
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 4} onclick={() => {
             CharConfigSubMenu.set(4)
         }}>
             <Braces size={24} />
-            <span class="text-xs truncate max-w-16">{language.scripts}</span>
+            <span class="text-xs truncate max-w-full">{language.scripts}</span>
         </button>
-        <button class="flex justify-center items-center flex-col gap-2 w-16 max-w-16" class:text-textcolor={$CharConfigSubMenu === 2} onclick={() => {
+        <button class="flex justify-center items-center flex-col gap-2 min-w-0" class:text-textcolor={$CharConfigSubMenu === 2} onclick={() => {
             CharConfigSubMenu.set(2)
         }}>
             <ActivityIcon size={24} />
-            <span class="text-xs truncate max-w-16">{language.advanced}</span>
+            <span class="text-xs truncate max-w-full">{language.advanced}</span>
         </button>
     </div>
 {/if}

@@ -1,4 +1,9 @@
 export const languageKorean = {
+    "termsNotice": "계속하려면 서비스 이용약관과 개인정보 처리방침을 확인하고 동의해 주세요.",
+    "termsOfService": "서비스 이용약관",
+    "privacyPolicy": "개인정보 처리방침",
+    "acceptTerms": "동의합니다",
+    "declineTerms": "동의하지 않습니다",
     "formating": {
         "main": "메인 프롬프트",
         "jailbreak": "탈옥 프롬프트",
