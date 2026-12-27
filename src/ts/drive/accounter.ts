@@ -8,19 +8,6 @@ import { language } from "src/lang"
 import { fetchProtectedResource, fetchSionywUsername, isSionywActive, needsSionywLoginOnThisDevice } from "../sionyw"
 import { requestSionywRelogin } from "../storage/accountStorage"
 
-export function risuLogin() {
-    const win = window.open(hubURL + '/hub/login')
-    window.addEventListener("message", (ev) => {
-        if(ev.source !== win.window){
-            return
-        }
-        console.log(ev)
-        const data = JSON.parse(ev.data)
-        console.log(data)
-        win.close()
-    })
-}
-
 export async function saveRisuAccountData() {
     const db = getDatabase()
     if(!db.account){

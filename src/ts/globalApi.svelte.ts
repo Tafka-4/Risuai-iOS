@@ -12,6 +12,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { v4 as uuidv4, v4 } from 'uuid';
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { get } from "svelte/store";
+import { flushSync } from "svelte";
 import { open } from '@tauri-apps/plugin-shell'
 import streamSaver from 'streamsaver';
 import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, getCurrentCharacter, type character, type groupChat, appSubVer } from "./storage/database.svelte";
@@ -45,10 +46,10 @@ import { moduleUpdate } from "./process/modules";
 import type { AccountStorage } from "./storage/accountStorage";
 import { getColdStorageItem, makeColdData } from "./process/coldstorage.svelte";
 import { attachFetchLogToResponse, pipeFetchLogEntry } from "./fetchLogPipe";
-import { isTauri, isNodeServer } from "./platform";
+import { isTauri, isNodeServer, isSharedServer } from "./platform";
 import { isLocalNetworkUrl } from "./network/localNetwork";
 import { decodeProxyJobWsChunk, formatProxyStreamErrorMessage, parseProxyJobWsEvent } from "./network/proxyJobWs";
-import { getNodeServerProxyAuth } from "./storage/nodeStorage";
+import { getNodeServerProxyAuth, sharedSaveStatus } from "./storage/nodeStorage";
 import { OpfsStorage } from "./storage/opfsStorage";
 
 export const forageStorage = new AutoStorage()
@@ -260,13 +261,16 @@ function pendingCharacterSavesDue() {
     return pendingCharacterSaves.size > 0 && performance.now() >= pendingCharacterSavesDueAt
 }
 
-export async function saveDb() {
-    let changed = false
-    syncDrive()
+export async function saveDb(shared?: {
+    rememberDeviceAccount: (account: Database['account']) => void
+    watch: (busy: () => boolean, apply: (update: () => void) => void) => void
+}) {
+    let changed = !!shared && requiresFullEncoderReload.state
+    if (!shared) syncDrive()
     let gotChannel = false
     const sessionID = v4()
     let channel: BroadcastChannel
-    if (window.BroadcastChannel) {
+    if (!shared && window.BroadcastChannel) {
         channel = new BroadcastChannel('risu-db')
     }
     if (channel) {
@@ -327,27 +331,37 @@ export async function saveDb() {
         changeTracker.pluginCustomStorage ||= pending.pluginCustomStorage
     }
 
-    let encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
-    await encoder.init(getDatabase(), {
-        compression: forageStorage.isAccount,
-        kv: saveKV
-    })
+    // Shared saves publish one self-contained snapshot. Per-character remote writes would
+    // change another device's data before the server can compare database revisions.
+    const newEncoder = () => new RisuSaveEncoder({ splitChats: wantsSplitChats(), remote: !shared, cache: !shared })
+    const snapshot = () => shared ? { ...getDatabase(), account: undefined } : getDatabase()
+    let encoder: RisuSaveEncoder | null = null
+    if (!shared) {
+        encoder = newEncoder()
+        await encoder.init(getDatabase(), { compression: forageStorage.isAccount, kv: saveKV })
+    }
 
+    let applying = !!shared
+    let saveTimeout: number | null = null
     $effect.root(() => {
 
         let selIdState = $state(0)
 
-        let saveTimeout: ReturnType<typeof setTimeout> | null = null;
+        if (shared) {
+            $effect(() => shared.rememberDeviceAccount(DBState.db.account))
+        }
 
         selectedCharID.subscribe((v) => {
             selIdState = v
         })
 
         function saveTimeoutExecute() {
+            if (applying) return
             if (saveTimeout) {
                 clearTimeout(saveTimeout);
             }
-            saveTimeout = setTimeout(() => {
+            saveTimeout = window.setTimeout(() => {
+                saveTimeout = null
                 changed = true;
             }, debounceTime);
         }
@@ -355,6 +369,7 @@ export async function saveDb() {
         $effect(() => {
             DBState.db.botPresetsId
             DBState.db.botPresets.length
+            if (shared) $state.snapshot(DBState.db.botPresets)
             changeTracker.botPreset = true
             saveTimeoutExecute()
         })
@@ -383,15 +398,39 @@ export async function saveDb() {
             tracker: changeTracker,
             getDb: () => DBState.db,
             getSelectedIndex: () => selIdState,
+            deviceLocalAccount: !!shared,
             onChange: saveTimeoutExecute
         })
     })
 
+    if (shared) {
+        // Initial dependency discovery and applying a remote snapshot are not local edits.
+        flushSync()
+        applying = false
+        shared.watch(
+            () => saving.state || changed || !!saveTimeout || pendingCharacterSaves.size > 0 || saveKV.hasDirty(),
+            update => {
+                applying = true
+                try {
+                    encoder = null
+                    flushSync(update)
+                } finally {
+                    applying = false
+                }
+            }
+        )
+    }
+
     let savetrys = 0
     let pausedForSionywLogin = false
-    let lastDbData = new Uint8Array(0)
     await sleep(1000)
     while (true) {
+        if (shared && get(sharedSaveStatus) === 'conflict') return
+        if (shared && !DBState.db.didFirstSetup) {
+            changed = false
+            await sleep(500)
+            continue
+        }
         if (pausedForSionywLogin) {
             if (!changed) {
                 await sleep(500)
@@ -413,17 +452,14 @@ export async function saveDb() {
         let characterDirty: string[] = []
         try {
 
-            if (encoder.splitChats !== wantsSplitChats()) {
-                //the split chat setting was toggled: rebuild every block in the new format
-                requiresFullEncoderReload.state = true
-            }
-            if (requiresFullEncoderReload.state) {
-                encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
-                await encoder.init(getDatabase(), {
-                    compression: forageStorage.isAccount,
+            if (!encoder || encoder.splitChats !== wantsSplitChats() || requiresFullEncoderReload.state) {
+                const replacement = newEncoder()
+                await replacement.init(snapshot(), {
+                    compression: !!shared || forageStorage.isAccount,
                     skipRemoteSavingOnCharacters: false,
                     kv: saveKV
                 })
+                encoder = replacement
                 requiresFullEncoderReload.state = false
             }
 
@@ -447,7 +483,7 @@ export async function saveDb() {
             if (channel) {
                 channel.postMessage(sessionID)
             }
-            let db = getDatabase()
+            const db = snapshot()
             if (!db.characters) {
                 restoreDirty(toSave)
                 toSave = null
@@ -490,7 +526,10 @@ export async function saveDb() {
             else {
 
                 await forageStorage.setItem('database/database.bin', dbData)
-                if (!forageStorage.isAccount) {
+                if (shared) {
+                    if (get(sharedSaveStatus) === 'offline') sharedSaveStatus.set('online')
+                }
+                else if (!forageStorage.isAccount) {
                     await forageStorage.setItem(`database/dbbackup-${(Date.now() / 100).toFixed()}.bin`, dbData)
                 }
                 if (forageStorage.isAccount) {
@@ -502,7 +541,7 @@ export async function saveDb() {
             }
             savetrys = 0
             toSave = null
-            await saveDbKei()
+            if (!shared) await saveDbKei()
             await sleep(500)
         } catch (error) {
             //the KV blocks were not written; encode them again on the next attempt
@@ -513,6 +552,15 @@ export async function saveDb() {
                 toSave = null
             }
             markCharactersForSave(characterDirty)
+            if (shared) {
+                if (get(sharedSaveStatus) === 'conflict') {
+                    saving.state = false
+                    return
+                }
+                sharedSaveStatus.set('offline')
+                // A settings-only save has no dirty character or KV block to wake the loop.
+                changed = true
+            }
             const isSionywLoginRequired = typeof error === 'string' && error.startsWith('Sionyw login required.')
             if (isSionywLoginRequired) {
                 pausedForSionywLogin = true
@@ -524,13 +572,13 @@ export async function saveDb() {
             }
             savetrys += 1
             const repeatsPendingRetry = !hadChange && kvDirty.length === 0 && savetrys > 5
-            if (savetrys > 4 && !repeatsPendingRetry) {
+            if ((shared ? savetrys === 5 : savetrys > 4) && !repeatsPendingRetry) {
                 alertError(error)
             }
             else {
                 console.error(error)
             }
-            await sleep(1000)
+            await sleep(shared ? Math.min(15000, 1000 * savetrys) : 1000)
         }
 
         saving.state = false
@@ -2318,6 +2366,10 @@ export async function loadInternalBackup() {
     ) : (await forageStorage.getItem(selectedBackup))
 
     const decoded = await decodeRisuSave(Buffer.from(data) as unknown as Uint8Array)
+    if (isNodeServer && isSharedServer) {
+        decoded.database.account = getDatabase().account
+        requiresFullEncoderReload.state = true
+    }
     setDatabase(decoded.database)
     saveKV.load(decoded.kv)
 

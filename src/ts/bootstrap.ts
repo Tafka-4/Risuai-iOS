@@ -26,7 +26,7 @@ import { updateAnimationSpeed } from "./gui/animation";
 import { updateRadiusScale } from "./gui/radius";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { autoServerBackup } from "./kei/backup";
-import { language } from "src/lang";
+import { changeLanguage, language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
 import { updateLorebooks } from "./characters";
@@ -43,7 +43,9 @@ import {
     getBasename,
     checkCharOrder
 } from "./globalApi.svelte";
-import { isIOS, isTauri } from "./platform";
+import { isIOS, isSharedServer, isTauri } from "./platform";
+import { deviceAccount, rememberDeviceAccount, startSharedSync } from "./storage/sharedSync";
+import type { NodeStorage } from "./storage/nodeStorage";
 import { registerModelDynamic } from "./model/modellist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
@@ -120,14 +122,16 @@ export async function loadData() {
 
             }
             else {
+                if (isSharedServer) changeLanguage(navigator.language.split('-')[0])
                 await forageStorage.Init()
 
-                LoadingStatusState.text = "Loading Local Save File..."
+                LoadingStatusState.text = isSharedServer ? language.loadingServerSave : "Loading Local Save File..."
                 let gotStorage: Uint8Array = await forageStorage.getItem('database/database.bin') as unknown as Uint8Array
                 LoadingStatusState.text = "Decoding Local Save File..."
                 if (checkNullish(gotStorage)) {
                     gotStorage = await encodeRisuSave({})
-                    await forageStorage.setItem('database/database.bin', gotStorage)
+                    // Opening a fresh device must not preempt migration from the original browser.
+                    if (!isSharedServer) await forageStorage.setItem('database/database.bin', gotStorage)
                 }
                 try {
                     await applyDecodedSave(gotStorage)
@@ -234,13 +238,8 @@ export async function loadData() {
             const db = getDatabase();
 
             LoadingStatusState.text = "Updating States..."
-            updateColorScheme()
-            updateTextThemeAndCSS()
-            updateAnimationSpeed()
-            updateRadiusScale()
-            updateHeightMode()
+            applyDisplaySettings()
             updateErrorHandling()
-            updateGuisize()
             if (!localStorage.getItem('nightlyWarned') && import.meta.env.VITE_RISU_NIGHTLY_BUILD === 'TRUE') {
                 alertMd(language.nightlyWarning)
                 await waitAlert()
@@ -262,9 +261,18 @@ export async function loadData() {
             startObserveDom()
             assignIds()
             registerModelDynamic()
-            saveDb()
+            saveDb(isSharedServer ? {
+                rememberDeviceAccount,
+                watch: (busy, apply) => startSharedSync(forageStorage.realStorage as NodeStorage, busy, update => {
+                    apply(() => {
+                        update()
+                        applyDisplaySettings()
+                    })
+                })
+            } : undefined)
             moduleUpdate()
-            cleanChunks()
+            // Another device can be uploading assets for a snapshot not yet published.
+            if (!isSharedServer) cleanChunks()
             alertTOS().then((a) => {
                 if (a === false) {
                     location.reload()
@@ -294,6 +302,15 @@ function updateErrorHandling() {
     };
     window.addEventListener('error', errorHandler);
     window.addEventListener('unhandledrejection', rejectHandler);
+}
+
+function applyDisplaySettings() {
+    updateColorScheme()
+    updateTextThemeAndCSS()
+    updateAnimationSpeed()
+    updateRadiusScale()
+    updateHeightMode()
+    updateGuisize()
 }
 
 /**
@@ -509,6 +526,7 @@ async function checkNewFormat(): Promise<void> {
  */
 async function applyDecodedSave(data: Uint8Array) {
     const { database, kv } = await decodeRisuSave(data)
+    if (isSharedServer) database.account = deviceAccount()
     setDatabase(database)
     saveKV.load(kv)
 }

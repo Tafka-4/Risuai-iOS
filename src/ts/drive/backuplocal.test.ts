@@ -56,7 +56,7 @@ describe.each([false, true])('LoadLocalBackup (isTauri: %s)', (isTauri) => {
     beforeEach(async () => {
         vi.resetModules()
         vi.clearAllMocks()
-        vi.doMock('src/ts/platform', () => ({ isTauri }))
+        vi.doMock('src/ts/platform', () => ({ isTauri, isSharedServer: false }))
         fetchMock.mockReset().mockResolvedValue({ ok: true, json: async () => ({ key: ' test-key ' }) })
         vi.stubGlobal('fetch', fetchMock)
         vi.stubGlobal('location', { set search(value: string) { reload(value) } })

@@ -26,7 +26,7 @@
     // made once and shared. It is asked again when it gets old or the blocked creators change,
     // and a failed load is never kept.
     const realmListMaxAge = 5 * 60 * 1000
-    let realmList: { key: string, time: number, promise: Promise<hubType[]> } | null = null
+    let realmList: { key: string, time: number, promise: Promise<hubType[] | null> } | null = null
 
     function loadRealmList(){
         const key = JSON.stringify(DBState.db.blockedRealmCreators ?? [])
@@ -42,7 +42,7 @@
                 })
             }
             entry.promise.then((charas) => {
-                if(charas.length === 0 && realmList === entry){
+                if(!charas?.length && realmList === entry){
                     realmList = null
                 }
             })
@@ -99,7 +99,7 @@
                   <RisuHubIconSkeleton count={realmPreviewCount} />
               </div>
             {:then charas}
-            {#if charas.length > 0}
+            {#if charas?.length}
               <div class="hub-notice">{@html hubAdditionalHTML}</div>
               <div class="w-full flex gap-4 p-2 flex-wrap justify-center">
                   {#each charas.slice(0, realmPreviewCount) as chara}
@@ -112,7 +112,7 @@
                   {/each}
               </div>
             {:else}
-              <div class="text-textcolor2 risu-home-note">Failed to load {language.hub}...</div>
+              <div class="text-textcolor2 risu-home-note">{charas === null ? language.realmLoadFailed : language.realmEmpty}</div>
             {/if}
           {/await}
         {:else}

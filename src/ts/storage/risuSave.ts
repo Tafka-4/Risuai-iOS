@@ -752,6 +752,9 @@ export class RisuSaveEncoder {
     }
 }
 
+/** Migration must resolve blocks against the original store, never the live destination. */
+type MigrationSource = { readRemote: (key:string) => Promise<Uint8Array | null> }
+
 export class RisuSaveDecoder {
     private blocks: {
         name: string;
@@ -759,7 +762,7 @@ export class RisuSaveDecoder {
         compression: boolean;
         content: string;
     }[] = []
-    async decode(data: Uint8Array): Promise<DecodedRisuSave> {
+    async decode(data: Uint8Array, source?: MigrationSource): Promise<DecodedRisuSave> {
         console.log('Decoding RisuSave data');
         let offset = magicRisuSaveHeader.length;
         //@ts-expect-error Database has required fields, but we initialize empty and populate incrementally during decode
@@ -803,12 +806,12 @@ export class RisuSaveDecoder {
                     type,
                     compression,
                     content: new TextDecoder().decode(blockData)
-                })   
+                })
             } catch (error) {
+                if(source) throw error
                 continue
             }
         }
-        console.log('blocks',this.blocks)
         let directory: string[] = []
         /** characters saved with CHARACTER_WITHOUT_CHAT + CHAT blocks, in block order */
         const splitCharacters: { character: any, chatIds: string[] }[] = []
@@ -844,8 +847,11 @@ export class RisuSaveDecoder {
                                                     content: dirData.data
                                                 });
                                                 loadedBlocks.add(dirKey);
+                                            } else if(source){
+                                                throw new Error(`Missing save block: ${dirKey}`)
                                             }
                                         } catch (error) {
+                                            if(source) throw error
                                             console.error(`Error loading directory block ${dirKey}:`, error);
                                         }
                                     }
@@ -919,7 +925,13 @@ export class RisuSaveDecoder {
                         } = JSON.parse(this.blocks[key].content);
                         const fileName = `remotes/${remoteInfo.name}.local.bin`
                         let remoteData:Uint8Array|null = null
-                        if(isTauri){
+                        if(source){
+                            remoteData = await source.readRemote(fileName)
+                            if(!remoteData?.byteLength || remoteInfo.type === RisuSaveType.REMOTE){
+                                throw new Error(`Missing or invalid remote save block: ${fileName}`)
+                            }
+                        }
+                        else if(isTauri){
                             try {
                                 if(await exists(fileName, { baseDir: BaseDirectory.AppData })){
                                     remoteData = await readFile(fileName, { baseDir: BaseDirectory.AppData });
@@ -963,6 +975,15 @@ export class RisuSaveDecoder {
                     }
                 }   
             } catch (error) {
+                // Fresh saves encode unset optional sections as empty blocks.
+                if(source){
+                    const block = this.blocks[key]
+                    if(!block.content && [
+                        RisuSaveType.BOTPRESET, RisuSaveType.MODULES, RisuSaveType.PLUGINS,
+                        RisuSaveType.LOADOUTS, RisuSaveType.PLUGIN_STORAGE
+                    ].includes(block.type)) continue
+                    throw error
+                }
                 console.error(`Error processing block ${this.blocks[key].name}:`, error);
 
                 if(this.blocks[key].type === RisuSaveType.ROOT){
@@ -976,7 +997,6 @@ export class RisuSaveDecoder {
             db.botPresets = [presetTemplate]
             db.botPresetsId = 0
         }
-        console.log('Decoded RisuSave data', db);
         return { database: db, kv };
     }
 }
@@ -1068,13 +1088,14 @@ export type DecodedRisuSave = {
  * Decodes any save format. Returns the database and the SaveKV data separately;
  * the caller decides whether they become live (setDatabase + saveKV.load).
  */
-export async function decodeRisuSave(data:Uint8Array): Promise<DecodedRisuSave>{
+export async function decodeRisuSave(data:Uint8Array, source?: MigrationSource): Promise<DecodedRisuSave>{
     const header = checkHeader(data)
     if(header === 'risusave'){
         try {
             const decoder = new RisuSaveDecoder();
-            return await decoder.decode(data);
+            return await decoder.decode(data, source);
         } catch (error) {
+            if(source) throw error
             //kept from the original decoder: a failed RisuSave decode still tries the legacy fallbacks
             console.error('Error decoding RisuSave data:', error);
             return { database: await decodeFallback(data), kv: {} }

@@ -32,6 +32,7 @@ export function registerSaveChangeTracking(arg: {
     tracker: toSaveType
     getDb: () => any
     getSelectedIndex: () => number
+    deviceLocalAccount?: boolean
     onChange: () => void
 }) {
     const { tracker, getDb, getSelectedIndex, onChange } = arg
@@ -57,6 +58,7 @@ export function registerSaveChangeTracking(arg: {
     $effect(() => {
         const db = getDb()
         for (const key of ownKeys(db)) {
+            if (arg.deviceLocalAccount && key === 'account') continue
             if (
                 key !== 'characters' && key !== 'botPresets' && key !== 'modules' &&
                 key !== 'loadouts' && key !== 'plugins' && key !== 'pluginCustomStorage'

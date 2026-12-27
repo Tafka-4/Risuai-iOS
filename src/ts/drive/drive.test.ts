@@ -29,7 +29,7 @@ vi.mock(import('../globalApi.svelte'), () => ({
     openURL: () => {},
 }) as any)
 
-vi.mock(import('../platform'), () => ({ isTauri: true }) as any)
+vi.mock('../platform', () => ({ isTauri: true, isSharedServer: false }))
 
 vi.mock(import('@tauri-apps/plugin-fs'), () => ({
     BaseDirectory: { AppData: 0 },

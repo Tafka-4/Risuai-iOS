@@ -6,7 +6,7 @@ import { language } from "src/lang"
 import { v4 as uuidv4, v4 } from 'uuid';
 import { changeChar, characterFormatUpdate } from "./characters"
 import { AppendableBuffer, BlankWriter, checkCharOrder, downloadFile, forageStorage, loadAsset, LocalWriter, openURL, readImage, saveAsset, VirtualWriter } from "./globalApi.svelte"
-import { isTauri, isNodeServer } from "src/ts/platform"
+import { isTauri, isNodeServer, isSharedServer } from "src/ts/platform"
 import { compressImage, getImageType } from "./media"
 import { DBState, SettingsMenuIndex, ShowRealmFrameStore, selectedCharID, settingsOpen } from "./stores.svelte"
 import { hasher } from "./parser/parser.svelte"
@@ -23,20 +23,11 @@ import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
 
 
-const EXTERNAL_HUB_URL = 'https://sv.risuai.xyz';
-const NIGHTLY_HUB_URL = 'https://nightly.sv.risuai.xyz'
-export const hubURL = isNodeServer
-    ? '/hub-proxy'
-    : (import.meta.env.VITE_RISU_NIGHTLY_BUILD === 'TRUE' || localStorage.getItem('hub') === 'nightly')
-    ? NIGHTLY_HUB_URL
-    : EXTERNAL_HUB_URL;
-
-export function isTrustedHubOrigin(origin: string) {
-    if (origin === EXTERNAL_HUB_URL || origin === NIGHTLY_HUB_URL || origin === window.location.origin) {
-        return true;
-    }
-    return import.meta.env.DEV && (origin === 'http://127.0.0.1' || origin.startsWith('http://127.0.0.1:'));
-}
+// Only data requests go through Node. The login page must keep its own origin.
+export const hubOrigin = !isNodeServer && (import.meta.env.VITE_RISU_NIGHTLY_BUILD === 'TRUE' || localStorage.getItem('hub') === 'nightly')
+    ? 'https://nightly.sv.risuai.xyz'
+    : 'https://sv.risuai.xyz'
+export const hubURL = isNodeServer ? '/hub-proxy' : hubOrigin
 
 export async function importCharacter(pickedFiles?: File[]) {
     try {
@@ -268,7 +259,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 
             readedPngChunks++
 
-            if(db.account?.useSync && f.lightningRealmImport){
+            if(!isSharedServer && db.account?.useSync && f.lightningRealmImport){
                 const id = await hasher(assetData)
                 const xid = 'assets/' + id + '.png'
                 queueFetchKey.push(assetIndex)
@@ -402,7 +393,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 }
 
 async function fetchRealmInfo(realmPath: string): Promise<hubType> {
-    const res = await fetch(`${hubURL}/hub/info/${realmPath}`)
+    const res = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmPath)}`)
     if(res.status !== 200){
         throw new Error(await res.text())
     }
@@ -1837,10 +1828,9 @@ export async function getRisuHub(arg:{
     page:number,
     nsfw:boolean
     sort:string
-}):Promise<hubType[]> {
+}):Promise<hubType[] | null> {
     try {
-        arg.search += ' __shared'
-        const stringArg = `search==${arg.search}&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==${(!isNodeServer && !isTauri) ? 'web' : 'other'}`
+        const stringArg = `search==${arg.search} __shared&&page==${arg.page}&&nsfw==${arg.nsfw}&&sort==${arg.sort}&&web==${(!isNodeServer && !isTauri) ? 'web' : 'other'}`
 
         const da = await fetch(hubURL + '/realm/' + encodeURIComponent(stringArg) + "?cache=30", {
             headers: {
@@ -1848,16 +1838,16 @@ export async function getRisuHub(arg:{
             }
         })
         if(da.status !== 200){
-            return []
+            return null
         }
         const jso = await da.json()
         const cards:hubType[] = Array.isArray(jso) ? jso : jso.cards
-        if(!Array.isArray(jso)){
+        if(!isNodeServer && !Array.isArray(jso)){
             hubAdditionalHTML = jso.additionalHTML || hubAdditionalHTML
         }
         return filterBlockedRealmCards(cards, DBState.db.blockedRealmCreators ?? [])
-    } catch (error) {
-        return[]
+    } catch {
+        return null
     }
 }
 
@@ -1889,7 +1879,8 @@ export async function downloadRisuHub(id:string, arg:{
                 msg: "Downloading..."
             })
         }
-        const res = await fetch("https://realm.risuai.net/api/v1/download/dynamic/" + id + '?cors=true', {
+        const res = await fetch("https://realm.risuai.net/api/v1/download/dynamic/" + encodeURIComponent(id) + '?cors=true', {
+            referrerPolicy: 'no-referrer',
             headers: {
                 "x-risu-api-version": "4"
             }
@@ -1899,47 +1890,28 @@ export async function downloadRisuHub(id:string, arg:{
             return
         }
 
-        if(res.headers.get('content-type') === 'image/png' || res.headers.get('content-type') === 'application/zip' || res.headers.get('content-type') === 'application/charx'){
-            let db = getDatabase()
-            if(res.headers.get('content-type') === 'application/zip' || res.headers.get('content-type') === 'application/charx'){
-                await importCharacterProcess({
-                    name: 'realm.charx',
-                    data: new Uint8Array(await res.arrayBuffer()),
-                    lightningRealmImport: db.lightningRealmImport,
-                })
-            }
-            else{
-                await importCharacterProcess({
-                    name: 'realm.png',
-                    data: res.body,
-                    lightningRealmImport: db.lightningRealmImport,
-                })
-            }
-            checkCharOrder()
-            db = getDatabase()
-            if(db.characters[db.characters.length-1] && (db.goCharacterOnImport || arg.forceRedirect)){
-                const index = db.characters.length-1
-                changeChar(index)
-            }   
-            return
-        }
-    
-        const result = await res.json()
-        const data:CharacterCardV3 = result.card
-        const img:string = result.img
-
-        data.data.extensions.risuRealmImportId = id
-    
-        await importCharacterCardSpec(data, await getHubResources(img), 'hub')
-        checkCharOrder()
-        let db = getDatabase()
-        if(db.characters[db.characters.length-1] && (db.goCharacterOnImport || arg.forceRedirect)){
-            const index = db.characters.length-1
-            changeChar(index)
-            alertStore.set({
-                type: 'none',
-                msg: ''
+        const mediaType = res.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+        const db = getDatabase()
+        const previousCount = db.characters.length
+        if(mediaType === 'image/png' || mediaType === 'application/zip' || mediaType === 'application/charx'){
+            await importCharacterProcess({
+                name: mediaType === 'image/png' ? 'realm.png' : 'realm.charx',
+                data: res.body,
+                lightningRealmImport: db.lightningRealmImport,
             })
+        } else {
+            const result = await res.json()
+            const data: CharacterCardV3 = result.card
+            data.data.extensions ??= {}
+            data.data.extensions.risuRealmImportId = id
+            await importCharacterCardSpec(data, await getHubResources(result.img), 'hub')
+        }
+        const count = getDatabase().characters.length
+        if(count <= previousCount) return
+        checkCharOrder()
+        if(db.goCharacterOnImport || arg.forceRedirect){
+            changeChar(count - 1)
+            alertStore.set({ type: 'none', msg: '' })
         }
     } catch (error) {
         console.error(error)
@@ -1949,7 +1921,7 @@ export async function downloadRisuHub(id:string, arg:{
 }
 
 export async function getHubResources(id:string) {
-    const res = await fetch(`${hubURL}/resource/${id}`)
+    const res = await fetch(`${hubURL}/resource/${encodeURIComponent(id)}`)
     if(res.status !== 200){
         throw (await res.text())
     }

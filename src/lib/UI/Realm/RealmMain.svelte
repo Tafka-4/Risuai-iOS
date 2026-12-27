@@ -7,13 +7,14 @@
     import RisuHubIcon from "./RealmHubIcon.svelte";
     import RisuHubIconSkeleton from "./RealmHubIconSkeleton.svelte";
     import RealmBannerSkeleton from "./RealmBannerSkeleton.svelte";
-    import { MobileGUI, RealmInitialOpenChar } from "src/ts/stores.svelte";
+    import { MobileGUI, MobileGUIStack, RealmInitialOpenChar, SettingsMenuIndex, settingsOpen } from "src/ts/stores.svelte";
+    import { isSharedServer } from "src/ts/platform";
     import RealmPopUp from "./RealmPopUp.svelte";
     import RealmBlockedCreators from "./RealmBlockedCreators.svelte";
 
     interface Props {
         // The default list (recommended, first page, no search), when the caller already asked for it
-        initialList?: Promise<hubType[]>
+        initialList?: Promise<hubType[] | null>
     }
 
     let { initialList }: Props = $props()
@@ -33,27 +34,21 @@
     // Placeholder count for the first load: the default (recommended) list has this many cards
     const initialPlaceholderCount = 60
     let loading = $state(true)
+    let failed = $state(false)
     let latestRequest = 0
     // hubAdditionalHTML is a plain variable that getRisuHub fills in, so it is copied after each load
     let additionalHTML = $state(hubAdditionalHTML)
 
-    async function getHub(known?:Promise<hubType[]>){
+    async function getHub(known?:Promise<hubType[] | null>){
         const request = ++latestRequest
         loading = true
-        let result = known ? await known : []
-        if(result.length === 0){
-            result = await getRisuHub({
-                search: search,
-                page: page,
-                nsfw: nsfw,
-                sort: sort
-            })
-        }
+        const result = await (known ?? getRisuHub({ search, page, nsfw, sort }))
         // A newer search, sort or page change is already on its way; drop this answer
         if(request !== latestRequest){
             return
         }
-        charas = result
+        failed = result === null
+        charas = result ?? []
         additionalHTML = hubAdditionalHTML
         loading = false
     }
@@ -80,35 +75,34 @@
     })
 </script>
 <div class="w-full flex justify-center mt-4 mb-2">
-    <div class="flex items-stretch w-2xl max-w-full risu-search-bar">
-        <input bind:value={search} class="peer focus:border-textcolor transition-colors outline-hidden text-textcolor p-2 min-w-0 border border-r-0 bg-transparent rounded-md rounded-r-none input-text text-xl grow ml-4 border-darkborderc resize-none overflow-y-hidden overflow-x-hidden max-w-full">
-            <button
-            onclick={() => {
-                if(sort === 'random' || sort === 'recommended'){
-                    sort = ''
-                }
-                page = 0
-                getHub()
-            }}
-                class="flex justify-center border-y border-darkborderc items-center text-textcolor p-3 peer-focus:border-textcolor hover:bg-blue-500 hover:text-white transition-colors"
+    <form class="flex items-stretch w-2xl max-w-full risu-search-bar" onsubmit={(event) => {
+        event.preventDefault()
+        if(sort === 'random' || sort === 'recommended') sort = ''
+        page = 0
+        getHub()
+    }}>
+        <input bind:value={search} aria-label={language.search} enterkeyhint="search" class="peer focus:border-textcolor transition-colors outline-hidden text-textcolor p-2 min-w-0 border border-r-0 bg-transparent rounded-md rounded-r-none input-text text-xl grow ml-4 border-darkborderc resize-none overflow-y-hidden overflow-x-hidden max-w-full">
+        <button type="submit" aria-label={language.search}
+            class="flex justify-center border-y border-darkborderc items-center text-textcolor p-3 peer-focus:border-textcolor hover:bg-blue-500 hover:text-white transition-colors"
         >
             <SearchIcon />
         </button>
-        <button
-            onclick={(e) => {
+        <button type="button" aria-label={language.menu}
+            onclick={() => {
                 menuOpen = true
             }}
                 class="peer-focus:border-textcolor mr-2 flex border-y border-r border-darkborderc justify-center items-center text-textcolor p-3 rounded-r-md hover:bg-blue-500 hover:text-white transition-colors"
         >
             <MenuIcon />
         </button>
-    </div>
+    </form>
 </div>
 {#if $MobileGUI}
 <div class="ml-4 flex items-start ">
     <div class="p-2 flex mb-3 overflow-x-auto rounded-lg border-darkborderc border gap-2">
         <button onclick={() => {
             nsfw = !nsfw
+            page = 0
             getHub()
         }}>
             {nsfw ? 'NSFW' : 'SFW'}
@@ -129,6 +123,7 @@
                     sort = ''
                     break
             }
+            page = 0
             getHub()
         }}>
             {
@@ -145,6 +140,7 @@
     <div class="w-full p-1 flex mb-3 overflow-x-auto sm:justify-center risu-filter-chips">
         <button class="bg-darkbg p-2 rounded-lg ml-2 flex justify-center items-center hover:bg-selected transition-shadow" class:ring-3={nsfw} onclick={() => {
             nsfw = !nsfw
+            page = 0
             getHub()
         }}>
             NSFW
@@ -181,6 +177,10 @@
     {#if loading}
         <!-- Keep the height of the list being replaced so the page controls below stay put -->
         <RisuHubIconSkeleton count={charas.length || initialPlaceholderCount} />
+    {:else if failed}
+        <button class="min-h-11 p-2 hover:underline" onclick={() => getHub()}>{language.realmLoadFailed} {language.realmRetry}</button>
+    {:else if !charas.length}
+        <p class="text-textcolor2">{language.realmEmpty}</p>
     {:else}
         {#key charas}
             {#each charas as chara}
@@ -241,6 +241,13 @@
                 </button>
             </h1>
             <div class=" mt-2 w-full border-t-2 border-t-bgcolor"></div>
+            {#if isSharedServer}
+                <button class="w-full hover:bg-selected p-4" onclick={() => {
+                    $SettingsMenuIndex = 0
+                    if ($MobileGUI) $MobileGUIStack = 2
+                    else $settingsOpen = true
+                }}>Risu {language.account}</button>
+            {/if}
             <button class="w-full hover:bg-selected p-4" onclick={(e) => {
                 e.stopPropagation()
                 menuOpen = false
@@ -249,17 +256,13 @@
             <button class="w-full hover:bg-selected p-4" onclick={(async (e) => {
                 e.stopPropagation()
                 menuOpen = false
-                const input = await alertInput('Input URL or ID')
-                if(input.startsWith("http")){
-                    const url = new URL(input)
-                    const id = url.searchParams.get("realm") ?? url.searchParams.get("code") ?? input.split("/").at(-1)
-                    if(id){
-                        downloadRisuHub(id)
-                        return
-                    }
-                }
-                const id = input.split("?").at(-1)
-                downloadRisuHub(id)
+                const input = (await alertInput('Input URL or ID')).trim()
+                if (!input) return
+                const url = URL.canParse(input) ? new URL(input) : null
+                const id = url
+                    ? url.searchParams.get("realm") ?? url.searchParams.get("code") ?? url.pathname.split('/').filter(Boolean).at(-1)
+                    : input.split("?").at(-1)
+                if (id) downloadRisuHub(id)
 
             })}>Import Character from URL or ID</button>
         </div>

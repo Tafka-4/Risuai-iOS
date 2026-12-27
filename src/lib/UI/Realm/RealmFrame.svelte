@@ -7,6 +7,7 @@
     import { sleep } from "src/ts/util";
     import { onDestroy, onMount } from "svelte";
 
+    const realmOrigin = 'https://realm.risuai.net'
     const close =  () => {
         $ShowRealmFrameStore = ''
     }
@@ -17,6 +18,9 @@
     let pongGot = false
 
     const pmfunc = (e:MessageEvent) => {
+        if(e.origin !== realmOrigin || !iframe || e.source !== iframe.contentWindow || !e.data){
+            return
+        }
         if(e.data.type === 'filedata' && e.data.success){
             loadingStage = 2
         }
@@ -27,7 +31,7 @@
             close()
         }
         if(e.data.type === 'success'){
-            alertMd(`## Upload Success\n\nYour character has been uploaded to Realm successfully.\n\n${"```\nhttps://realm.risuai.net/character/" +  e.data.id + "\n```"}`)
+            alertMd(`## Upload Success\n\nYour character has been uploaded to Realm successfully.\n\n${"```\n" + realmOrigin + "/character/" + e.data.id + "\n```"}`)
             if($ShowRealmFrameStore.startsWith('preset') || $ShowRealmFrameStore.startsWith('module')){
                 //TODO, add preset edit
             }
@@ -40,13 +44,9 @@
     }
 
     const waitPing = async () => {
-        if(iframe){
-            while(!pongGot){
-                iframe.contentWindow.postMessage({
-                    type: 'ping'
-                }, '*')
-                await sleep(300)
-            }
+        while(iframe?.contentWindow && !pongGot){
+            iframe.contentWindow.postMessage({ type: 'ping' }, realmOrigin)
+            await sleep(300)
         }
     }
 
@@ -86,26 +86,30 @@
             data = await shareRealmCardData()
         }
 
-        if(iframe){
-            await waitPing()
+        await waitPing()
+        if(iframe?.contentWindow){
             loadingStage = 1
             iframe.contentWindow.postMessage({
                 type: 'filedata',
                 buf: [data.data, data.name]
-            }, '*', [data.data, data.name])
+            }, realmOrigin, [data.data, data.name])
         }
     })
 
     const getUrl = () => {
-        let url = tk ? `https://realm.risuai.net/upload?token=${tk}&token_id=${id}` : 'https://realm.risuai.net/upload'
-        if($ShowRealmFrameStore.startsWith('preset') || $ShowRealmFrameStore.startsWith('module')){
-            //TODO, add preset edit
+        const url = new URL('/upload#noLayout', realmOrigin)
+        if(tk){
+            url.searchParams.set('token', tk)
+            url.searchParams.set('token_id', id)
         }
-        else if(DBState.db.characters[$selectedCharID].type === 'character' && DBState.db.characters[$selectedCharID].realmId){
-            url += `&edit=${DBState.db.characters[$selectedCharID].realmId}&edit-type=normal`
+        if($ShowRealmFrameStore === 'character'){
+            const char = DBState.db.characters[$selectedCharID]
+            if(char?.type === 'character' && char.realmId){
+                url.searchParams.set('edit', char.realmId)
+                url.searchParams.set('edit-type', 'normal')
+            }
         }
-        url += '#noLayout'
-        return url
+        return url.href
     }
 
     onDestroy(() => {
@@ -125,6 +129,6 @@
     {/if}
     <iframe bind:this={iframe}
         src={getUrl()}
-        title="upload" class="w-full flex-1" class:hidden={loadingStage < 1}
+        title="upload" referrerpolicy="no-referrer" class="w-full flex-1" class:hidden={loadingStage < 1}
 ></iframe>
 </div>

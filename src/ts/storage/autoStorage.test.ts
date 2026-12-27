@@ -22,6 +22,7 @@ vi.mock('../globalApi.svelte', () => ({
 
 vi.mock('src/ts/platform', () => ({
     isNodeServer: false,
+    isSharedServer: false,
 }))
 
 vi.mock('./nodeStorage', () => ({

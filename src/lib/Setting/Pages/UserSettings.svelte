@@ -1,12 +1,12 @@
 <script lang="ts">
     import { language } from "src/lang";
-    import { hubURL, isTrustedHubOrigin } from "src/ts/characterCards";
-    import { loadRisuAccountBackup, loadRisuAccountData, saveRisuAccountData } from "src/ts/drive/accounter";
+    import RisuLogin from "src/lib/Others/RisuLogin.svelte";
+    import { loadRisuAccountBackup, loadRisuAccountData } from "src/ts/drive/accounter";
     import { DBState } from 'src/ts/stores.svelte';
     import Check from "src/lib/UI/GUI/CheckInput.svelte";
-    import { alertConfirm} from "src/ts/alert";
+    import { alertConfirm, alertError } from "src/ts/alert";
     import { forageStorage, loadInternalBackup } from "src/ts/globalApi.svelte";
-    import { isTauri, isNodeServer } from "src/ts/platform"
+    import { isTauri, isNodeServer, isSharedServer } from "src/ts/platform"
     import { unMigrationAccount } from "src/ts/storage/accountStorage";
     import { checkDriver } from "src/ts/drive/drive";
     import { LoadLocalBackup, SaveLocalBackup, SavePartialLocalBackup } from "src/ts/drive/backuplocal";
@@ -17,38 +17,24 @@
     import { cleanColdStorage } from "src/ts/process/coldstorage.svelte";
     import BrowserStorageUsage from "./BrowserStorageUsage.svelte";
 
-    let openIframe = $state(false)
-    let openIframeURL = $state('')
-    let popup:Window = null
-</script>
+    let legacyLoginOpen = $state(false)
 
-<svelte:window onmessage={async (e) => {
-    if(isTrustedHubOrigin(e.origin)){
-        if(e.data.msg?.type === 'drive'){
-            await loadRisuAccountData()
-            DBState.db.account.data.refresh_token = e.data.msg.data.refresh_token
-            DBState.db.account.data.access_token = e.data.msg.data.access_token
-            DBState.db.account.data.expires_in = (e.data.msg.data.expires_in * 700) + Date.now()
-            await saveRisuAccountData()
-            popup.close()
-        }
-        else if(e.data.msg?.data.vaild){
-            openIframe = false
-            // the user just logged in with a legacy account, so it wins over a stale sionyw login
-            if(isSionywActive()){
-                await clearSionywCredentials()
-            }
-            DBState.db.account = {
-                id: e.data.msg.id,
-                token: e.data.msg.token,
-                data: e.data.msg.data
+    async function login() {
+        // Open the popup within the click's user activation, including on mobile Safari.
+        const result = await loginToSionyw()
+        if (result === 'legacy') {
+            legacyLoginOpen = true
+        } else if (result === true) {
+            try {
+                await loadRisuAccountData()
+            } catch (error) {
+                alertError(error)
             }
         }
     }
-}}></svelte:window>
+</script>
 
-
-<h2 class="mb-2 text-2xl font-bold mt-2">{language.account} & {language.files}</h2>
+<h2 class="mb-2 text-2xl font-bold mt-2" class:order-first={isSharedServer}>{language.account} & {language.files}</h2>
 
 <Button
     onclick={async () => {
@@ -145,11 +131,11 @@
     {language.exportAsDataset}
 </Button>
 <BrowserStorageUsage />
-<div class="bg-darkbg p-3 rounded-md mb-2 flex flex-col items-start mt-2">
+<div class="bg-darkbg p-3 rounded-md mb-2 flex flex-col items-start mt-2" class:order-first={isSharedServer}>
     <div class="w-full">
         <h1 class="text-3xl font-black min-w-0">Risu Account{#if DBState.db.account}
             <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
-                if(DBState.db.account.useSync || forageStorage.isAccount){
+                if(!isSharedServer && (DBState.db.account.useSync || forageStorage.isAccount)){
                     // downloads the cloud data, then clears the account (and a sionyw login) and reloads
                     await unMigrationAccount()
                     return
@@ -167,6 +153,9 @@
             }}>TestSionyw</button>
         {/if}</h1>
     </div>
+    {#if isSharedServer}
+        <p class="text-sm text-textcolor2 my-2">{language.realmLocalAccountHint}</p>
+    {/if}
     {#if DBState.db.account}
         {#if DBState.db.account.sionyw}
             <span class="text-textcolor2">Logged in with Sionyw</span>
@@ -176,7 +165,7 @@
         {:else}
             <span class="mb-4 text-textcolor2">ID: {DBState.db.account.id}</span>
         {/if}
-        {#if !isTauri}
+        {#if !isTauri && !isSharedServer}
             <div class="flex items-center mt-2">
                 {#if DBState.db.account.useSync || forageStorage.isAccount}
                     <Check check={true} name={language.SaveDataInAccount} onChange={(v) => {
@@ -196,36 +185,24 @@
         {/if}
     {:else}
         <span>{language.notLoggedIn}</span>
-        <div class="flex gap-2 mt-2">
-            {#if import.meta.env.DEV}
-                <button class="bg-selected p-2 rounded-md hover:bg-blue-500 transition-colors" onclick={async () => {
-                    // loginToSionyw opens its popup synchronously; keep it the first call in this handler
-                    const result = await loginToSionyw()
-                    if(result === 'legacy'){
-                        openIframeURL = hubURL + '/hub/login'
-                        openIframe = true
-                    }
-                    else if(result === true){
-                        await loadRisuAccountData()
-                    }
-                }}>{language.loginSionyw}</button>
+        <div class="flex flex-wrap gap-2 mt-2">
+            {#if isSharedServer || import.meta.env.DEV}
+                <button class="bg-selected p-2 min-h-11 rounded-md hover:bg-blue-500 transition-colors" onclick={login}>
+                    {language.loginSionyw}
+                </button>
             {/if}
-            <button class="bg-selected p-2 rounded-md hover:bg-blue-500 transition-colors" onclick={() => {
-                openIframeURL = hubURL + '/hub/login'
-                openIframe = true
-            }}>
-                Login
+            <button class="bg-selected p-2 min-h-11 rounded-md hover:bg-blue-500 transition-colors" onclick={() => legacyLoginOpen = true}>
+                {isSharedServer ? language.loginRisuLegacy : 'Login'}
             </button>
         </div>
     {/if}
-    <!-- <Button onclick={autoServerBackup}>Auto Server Backups</Button> -->
-
 </div>
-{#if openIframe}
-    <div class="fixed top-0 left-0 bg-black/50 w-full h-full flex justify-center items-center">
-        <iframe src={openIframeURL} title="login" class="w-full h-full">
-        </iframe>
-    </div>
+{#if legacyLoginOpen}
+    <RisuLogin onClose={() => legacyLoginOpen = false} onLogin={async (account) => {
+        legacyLoginOpen = false
+        if (isSionywActive()) await clearSionywCredentials()
+        DBState.db.account = account
+    }} />
 {/if}
 
 <!--

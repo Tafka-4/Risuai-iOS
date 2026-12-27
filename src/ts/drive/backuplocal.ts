@@ -2,9 +2,9 @@ import { BaseDirectory, readFile, readDir, writeFile } from "@tauri-apps/plugin-
 import localforage from "localforage";
 import { alertError, alertNormal, alertStore, alertWait, alertMd, alertConfirm } from "../alert";
 import { LocalWriter, forageStorage, requiresFullEncoderReload } from "../globalApi.svelte";
-import { isTauri } from "src/ts/platform"
+import { isSharedServer, isTauri } from "src/ts/platform"
 import { decodeRisuSave, encodeRisuSave } from "../storage/risuSave";
-import { saveKV } from "../storage/saveKV";
+import { saveKV, saveKVSourceFromData } from "../storage/saveKV";
 import { getDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { decryptBuffer, encryptBuffer, sleep } from "../util";
@@ -593,6 +593,13 @@ export async function LoadLocalBackup(file: File){
             return
         }
 
+        if (isSharedServer) {
+            delete dbData.account
+            const snapshot = await encodeRisuSave(dbData, { compression: true, kv: saveKVSourceFromData(kvData) })
+            await forageStorage.setItem('database/database.bin', snapshot)
+            location.reload()
+            return
+        }
         setDatabaseLite(dbData);
         saveKV.load(kvData);
         requiresFullEncoderReload.state = true;

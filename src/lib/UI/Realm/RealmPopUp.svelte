@@ -38,19 +38,19 @@
                     getRealmInfo(original)
                 }}>Forked</button>
             {/if}
-            <div class="flex justify-start gap-4 mt-4">
+            <div class="flex flex-col sm:flex-row justify-start gap-4 mt-4">
                 {#if DBState.db.hideAllImages}
                     <div class="h-36 w-36 rounded-md bg-darkbutton flex items-center justify-center text-textcolor2">
                         <span class="text-4xl">?</span>
                     </div>
                 {:else}
-                    <img class="h-36 w-36 rounded-md object-top object-cover" alt={openedData.name} src={`${hubURL}/resource/` + openedData.img}>
+                    <img class="h-36 w-36 rounded-md object-top object-cover" alt={openedData.name} src={`${hubURL}/resource/${encodeURIComponent(openedData.img)}`}>
                 {/if}
                 <MultiLangDisplay value={openedData.desc} markdown={true} />
             </div>
             <RealmLicense license={openedData.license}/>
 
-            <div class="flex justify-start gap-2  mt-2">
+            <div class="flex flex-wrap justify-start gap-2 mt-2">
                 {#each openedData.tags as tag, i}
                     <div class="text-xs p-1 text-blue-400">{tag}</div>
                 {/each}
@@ -80,7 +80,7 @@
 
         </div>
 
-        <div class="flex flex-row-reverse gap-2">
+        <div class="flex flex-row-reverse flex-wrap gap-2">
             {#if openedData.creator && !isOwnRealmCard(openedData.creator)}
                 <button class="text-textcolor2 hover:text-red-500" use:tooltip={language.blockRealmCreator} onclick={async (e) => {
                     e.stopPropagation()

@@ -15,6 +15,7 @@ export interface alertData{
     datalist?: [string, string][],
     stackTrace?: string;
     defaultValue?: string
+    hideText?: boolean
     // Files picked from the alert itself, which had to open the picker inside the user's click.
     files?: File[]
 }
@@ -259,18 +260,21 @@ export async function alertTOS(){
     return false
 }
 
-export async function alertInput(msg:string, datalist?:[string, string][], defaultValue?:string) {
+export async function alertInput(msg:string, datalist?:[string, string][], defaultValue?:string, hideText = false) {
 
     alertStoreImported.set({
         'type': 'input',
         'msg': msg,
         'datalist': datalist ?? [],
-        'defaultValue': defaultValue ?? ''
+        'defaultValue': defaultValue ?? '',
+        hideText
     })
 
     await waitAlert()
 
-    return get(alertStoreImported).msg
+    const value = get(alertStoreImported).msg
+    if (hideText) alertStoreImported.set({ type: 'none', msg: '' })
+    return value
 }
 
 export async function alertModuleSelect(){

@@ -1,6 +1,6 @@
 
 import type { SettingItem } from './types';
-import { isNodeServer, isTauri } from '../platform';
+import { isNodeServer, isSharedServer, isTauri } from '../platform';
 import { forageStorage } from '../globalApi.svelte';
 
 export const advancedSettingsItems: SettingItem[] = [
@@ -238,7 +238,7 @@ export const advancedSettingsItems: SettingItem[] = [
     },
     {
         id: 'adv.remoteSave', type: 'check', labelKey: 'enableRemoteSaving', bindKey: 'enableRemoteSaving',
-        classes: 'mt-4'
+        condition: () => !isSharedServer, classes: 'mt-4'
     },
 
     // Dynamic Assets & Others

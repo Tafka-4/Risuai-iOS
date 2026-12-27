@@ -693,6 +693,7 @@
         }}>
             <div
                     class="{DBState.db.fixedChatTextarea ? 'sticky pt-2 pb-2 right-0 bottom-0 bg-bgcolor' : 'mt-2 mb-2'} flex items-stretch w-full risu-chat-input-bar {chatFileDragDepth > 0 ? chatFileDropOutlineClass : ''}"
+                    data-risu-draft={messageInput || messageInputTranslate || fileInput.length ? '' : undefined}
                     style="{DBState.db.fixedChatTextarea ? 'z-index:29;' : ''}"
                     ondragenter={handleChatFileDragEnter}
                     ondragover={handleChatFileDragOver}

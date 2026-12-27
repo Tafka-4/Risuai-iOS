@@ -1,4 +1,6 @@
 import localforage from "localforage";
+import { isSharedServer } from "../../platform";
+import { sharedInlays } from "../../storage/sharedInlays";
 import { v4 } from "uuid";
 import { getImageType } from "src/ts/media";
 import { getDatabase, type InlayImageFormat, type InlayImageQuality } from "../../storage/database.svelte";
@@ -46,7 +48,12 @@ const inlayVideoExts = [
     'webm', 'mp4', 'mkv'
 ]
 
-const inlayStorage = localforage.createInstance({
+const inlayStorage: {
+    setItem(id: string, asset: InlayAsset): Promise<unknown>
+    getItem(id: string): Promise<InlayAsset | null>
+    removeItem(id: string): Promise<void>
+    iterate(visit: (asset: InlayAsset, id: string) => void): Promise<void>
+} = isSharedServer ? sharedInlays : localforage.createInstance({
     name: 'inlay',
     storeName: 'inlay'
 })
@@ -350,7 +357,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 // Returns with base64 data URI
 export async function getInlayAsset(id: string){
-    const img = await inlayStorage.getItem<InlayAsset | null>(id)
+    const img = await inlayStorage.getItem(id)
     if(img === null){
         return null
     }
@@ -367,7 +374,7 @@ export async function getInlayAsset(id: string){
 
 // Returns with Blob
 export async function getInlayAssetBlob(id: string){
-    const img = await inlayStorage.getItem<InlayAsset | null>(id)
+    const img = await inlayStorage.getItem(id)
     if(img === null){
         return null
     }
@@ -386,7 +393,7 @@ export async function getInlayAssetBlob(id: string){
 
 export async function listInlayAssets(): Promise<[id: string, InlayAsset][]> {
     const assets: [id: string, InlayAsset][] = []
-    await inlayStorage.iterate<InlayAsset, void>((value, key) => {
+    await inlayStorage.iterate((value, key) => {
         assets.push([key, value])
     })
 

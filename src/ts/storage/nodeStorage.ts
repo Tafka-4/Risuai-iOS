@@ -1,6 +1,18 @@
 import { language } from "src/lang"
 import { alertError, alertInput, waitAlert } from "../alert"
 import { base64url, getKeypairStore, saveKeypairStore } from "../util"
+import { isSharedServer } from "../platform"
+import { writable } from "svelte/store"
+
+const databaseKey = 'database/database.bin'
+export const sharedSaveStatus = writable<'online' | 'offline' | 'conflict'>('online')
+
+function checkRevision(response: Response) {
+    if (response.status === 412) {
+        sharedSaveStatus.set('conflict')
+        throw new Error(language.sharedSaveConflict)
+    }
+}
 
 const MAX_STORAGE_ERROR_DETAIL_LENGTH = 2000
 const MAX_REMOVE_HEADER_LENGTH = 4096
@@ -89,6 +101,26 @@ function getSetItemContext(key:string, byteLength:number) {
 export class NodeStorage{
 
     authChecked = false
+    private revision: string | null = null
+
+    private writeCondition() {
+        return this.revision ? { 'if-match': this.revision } : {}
+    }
+
+    // The caller commits a revision only after decoding and applying its snapshot.
+    async refreshDatabase(apply: (bytes: Uint8Array, stillCurrent: () => boolean) => Promise<boolean>) {
+        const revision = this.revision
+        if (!revision) return
+        const response = await this.read(databaseKey, revision)
+        if (response.status === 304) return
+        if (!response.ok) throw new Error(`Database refresh: HTTP ${response.status}`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        if (!bytes.length) throw new Error('Shared database is missing')
+        const stillCurrent = () => this.revision === revision
+        if (stillCurrent() && await apply(bytes, stillCurrent)) {
+            this.revision = response.headers.get('etag')
+        }
+    }
     JSONStringlifyAndbase64Url(obj:any){
         return base64url(Buffer.from(JSON.stringify(obj), 'utf-8'))
     }
@@ -168,6 +200,7 @@ export class NodeStorage{
                 method: "POST",
                 body: value as any,
                 headers: {
+                    ...this.writeCondition(),
                     'content-type': 'application/octet-stream',
                     'file-path': Buffer.from(key, 'utf-8').toString('hex'),
                     'risu-auth': await this.createAuth()
@@ -177,6 +210,7 @@ export class NodeStorage{
             throw new Error(`Node storage setItem request failed.\n${context}\nCause: ${formatUnknownError(error)}`)
         }
 
+        checkRevision(response)
         if(!response.ok){
             const responseDetail = await getStorageResponseErrorDetail(response)
             const httpStatus = `${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
@@ -195,21 +229,30 @@ export class NodeStorage{
         if(data.error){
             throw new Error(`Node storage setItem failed.\n${context}\nServer: ${formatUnknownError(data.error)}`)
         }
+        if (isSharedServer && key === databaseKey) this.revision = response.headers.get('etag')
     }
-    async getItem(key:string):Promise<Buffer> {
+
+    private async read(key: string, revision?: string) {
         await this.checkAuth()
-        const da = await fetch('/api/read', {
+        return fetch('/api/read', {
             method: "GET",
+            cache: 'no-store',
             headers: {
+                ...(revision ? { 'if-none-match': revision } : {}),
                 'file-path': Buffer.from(key, 'utf-8').toString('hex'),
                 'risu-auth': await this.createAuth()
             }
         })
+    }
+
+    async getItem(key:string):Promise<Buffer> {
+        const da = await this.read(key)
         if(da.status < 200 || da.status >= 300){
             throw "getItem Error"
         }
 
         const data = Buffer.from(await da.arrayBuffer())
+        if (isSharedServer && key === databaseKey) this.revision = da.headers.get('etag')
         if (data.length == 0){
             return null
         }
@@ -253,10 +296,12 @@ export class NodeStorage{
             const da = await fetch('/api/remove', {
                 method: "GET",
                 headers: {
+                    ...this.writeCondition(),
                     'file-path': chunk,
                     'risu-auth': await this.createAuth()
                 }
             })
+            checkRevision(da)
             if(da.status < 200 || da.status >= 300){
                 throw "removeItem Error"
             }
@@ -284,7 +329,7 @@ export class NodeStorage{
                     await waitAlert()
                     throw language.nodeSetupLinkRequired
                 }
-                const input = await digestPassword(await alertInput(language.setNodePassword))
+                const input = await promptPassword(language.setNodePassword)
                 const s = await fetch('/api/set_password',{
                     method: "POST",
                     body:JSON.stringify({
@@ -319,8 +364,9 @@ export class NodeStorage{
                 status = 'incorrect'
             }
             if(status === 'incorrect'){
-                const input = await digestPassword(await alertInput(language.inputNodePassword))
-                await this.loginWithPassword(input)
+                while (!await this.loginWithPassword(await promptPassword(language.inputNodePassword))) {
+                    // An incorrect password can be retried without reloading the application.
+                }
                 this.authChecked = true
                 return await this.createAuth()
 
@@ -355,8 +401,10 @@ export class NodeStorage{
             } catch {}
             alertError(message)
             await waitAlert()
+            if (s.status === 400) return false
             throw message
         }
+        return true
     }
 
     listItem = this.keys
@@ -366,6 +414,14 @@ const sharedNodeStorage = new NodeStorage()
 
 export async function getNodeServerProxyAuth() {
     return await sharedNodeStorage.getProxyAuth()
+}
+
+async function promptPassword(label: string) {
+    let input: string
+    do {
+        input = await alertInput(label, undefined, undefined, true)
+    } while (!input)
+    return digestPassword(input)
 }
 
 async function digestPassword(message:string) {

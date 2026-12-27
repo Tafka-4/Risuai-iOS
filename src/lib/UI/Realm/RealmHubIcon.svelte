@@ -28,7 +28,7 @@
         </div>
     {:else}
         <!-- Realm lists hold dozens of full-size card images; only fetch and decode the ones near the viewport -->
-        <img class="w-20 min-w-20 h-20 sm:h-28 sm:w-28 sm:min-w-28 rounded-md object-top object-cover" alt={chara.name} loading="lazy" decoding="async" src={`${hubURL}/resource/` + chara.img}>
+        <img class="w-20 min-w-20 h-20 sm:h-28 sm:w-28 sm:min-w-28 rounded-md object-top object-cover" alt={chara.name} loading="lazy" decoding="async" src={`${hubURL}/resource/${encodeURIComponent(chara.img)}`}>
     {/if}
     <div class="flex flex-col grow min-w-0">
         <span class="text-textcolor text-lg min-w-0 max-w-full text-ellipsis whitespace-nowrap overflow-hidden text-start">{chara.name}</span>

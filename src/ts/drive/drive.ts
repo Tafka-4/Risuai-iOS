@@ -1,7 +1,7 @@
 import { alertConfirm, alertError, alertInput, alertNormal, alertSelect, alertStore } from "../alert";
 import { getDatabase, type Database } from "../storage/database.svelte";
 import { forageStorage, getUncleanables, openURL } from "../globalApi.svelte";
-import { isTauri } from "src/ts/platform"
+import { isSharedServer, isTauri } from "src/ts/platform"
 import { BaseDirectory, exists, readFile, readDir, writeFile } from "@tauri-apps/plugin-fs";
 import { language } from "../../lang";
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -424,6 +424,7 @@ async function loadDriveData(ACCESS_TOKEN:string, mode: 'backup'|'sync'):Promise
             }
         }
         db.didFirstSetup = true
+        if (isSharedServer) delete db.account
         //a restored backup brings its own SaveKV data; sync data has none, so this device's data is kept
         const dbData = await encodeRisuSave(db, { compression: true, kv: mode === 'sync' ? saveKV : saveKVSourceFromData(kv) })
 

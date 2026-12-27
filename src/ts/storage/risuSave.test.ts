@@ -784,6 +784,28 @@ describe('decoder robustness', () => {
         expect(decoded.characters).toHaveLength(4)
     })
 
+    it('reads migrated remote blocks only from the source and rejects missing data', async () => {
+        const db = makeDatabase()
+        const encoder = await makeSplitEncoder(db)
+        const blocks = parseBlocks(encoder.encode())
+        const local = blocks.find(b => b.name === 'cha-a')
+        const remote = await encoder.encodeRawBlock({
+            compression: false,
+            data: JSON.stringify({ v: 1, type: TYPE.CHARACTER_WITHOUT_CHAT, name: 'cha-a' }),
+            type: TYPE.REMOTE,
+            name: 'cha-a',
+            cache: false,
+        })
+        const file = assembleBlocks(blocks.map(b => b === local ? remote : b.raw))
+        const key = 'remotes/cha-a.local.bin'
+        mocks.forage.set(key, new TextEncoder().encode(JSON.stringify({ chaId: 'unrelated' })))
+        const readRemote = vi.fn().mockResolvedValueOnce(new TextEncoder().encode(local.content)).mockResolvedValue(null)
+        const migrated = await decodeRisuSave(file, { readRemote })
+        expect(readRemote).toHaveBeenCalledWith(key)
+        expect(migrated.database.characters.find(c => c.chaId === 'cha-a')).toEqual(db.characters[0])
+        await expect(decodeRisuSave(file, { readRemote })).rejects.toThrow(key)
+    })
+
     it('keeps chatPage valid when the stored page is out of range', async () => {
         const db = makeDatabase()
         db.characters[1].chatPage = 7

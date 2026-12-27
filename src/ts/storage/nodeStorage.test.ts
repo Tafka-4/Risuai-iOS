@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('src/lang', () => ({
-    language: {}
+    language: { sharedSaveConflict: 'Conflict' }
 }))
+
+vi.mock('../platform', () => ({ isSharedServer: true }))
 
 vi.mock('../alert', () => ({
     alertError: vi.fn(),
@@ -33,6 +35,35 @@ describe('NodeStorage.setItem', () => {
     afterEach(() => {
         vi.unstubAllGlobals()
         vi.restoreAllMocks()
+    })
+
+    it('keeps stale writes fenced if an edit interrupts a remote refresh', async () => {
+        const db = 'database/database.bin'
+        fetchMock
+            .mockResolvedValueOnce(new Response('one', { headers: { etag: '"1"' } }))
+            .mockResolvedValueOnce(new Response('two', { headers: { etag: '"2"' } }))
+            .mockResolvedValueOnce(new Response(null, { status: 412 }))
+        await storage.getItem(db)
+        await storage.refreshDatabase(async () => false)
+        await expect(storage.setItem(db, new Uint8Array([3]))).rejects.toThrow('Conflict')
+        expect(fetchMock.mock.calls[2][1].headers['if-match']).toBe('"1"')
+    })
+
+    it('uses the applied snapshot revision for the next write and its result for polling', async () => {
+        const db = 'database/database.bin'
+        fetchMock
+            .mockResolvedValueOnce(new Response('one', { headers: { etag: '"1"' } }))
+            .mockResolvedValueOnce(new Response('two', { headers: { etag: '"2"' } }))
+            .mockResolvedValueOnce(new Response('{"success":true}', { headers: { etag: '"3"' } }))
+            .mockResolvedValueOnce(new Response(null, { status: 304 }))
+        await storage.getItem(db)
+        await storage.refreshDatabase(async bytes => new TextDecoder().decode(bytes) === 'two')
+        await storage.setItem(db, new Uint8Array([3]))
+        expect(fetchMock.mock.calls[2][1].headers['if-match']).toBe('"2"')
+        const apply = vi.fn()
+        await storage.refreshDatabase(apply)
+        expect(fetchMock.mock.calls[3][1].headers['if-none-match']).toBe('"3"')
+        expect(apply).not.toHaveBeenCalled()
     })
 
     it('includes storage context and JSON server details for HTTP errors', async () => {

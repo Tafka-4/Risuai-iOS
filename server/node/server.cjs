@@ -23,6 +23,12 @@ const fs = require('fs/promises')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
 const { WebSocketServer } = require('ws');
+// /index.html must also pass through the Node bootstrap, including installed web apps.
+app.get('/index.html', (req, res) => res.redirect('/'));
+app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+});
 app.use(express.static(path.join(process.cwd(), 'dist'), {index: false}));
 app.use(express.json({ limit: requestBodyLimit }));
 app.use(express.raw({ type: 'application/octet-stream', limit: requestBodyLimit }));
@@ -56,6 +62,7 @@ if(!existsSync(savePath)){
     mkdirSync(savePath)
 }
 
+const shared = process.env.RISU_SHARED_SAVE === '1' ? require('./sharedSave.cjs')(savePath) : null;
 const passwordPath = path.join(process.cwd(), 'save', '__password')
 if(existsSync(passwordPath)){
     password = readFileSync(passwordPath, 'utf-8')
@@ -643,7 +650,7 @@ app.get('/', async (req, res, next) => {
         const root = htmlparser.parse(mainIndex)
         const head = root.querySelector('head')
         const legalConfigured = process.env.VITE_RISU_LEGAL_CONFIGURED?.trim().toUpperCase() === 'TRUE';
-        head.innerHTML = `<script>globalThis.__NODE__ = true;globalThis.__RISU_LEGAL_CONFIGURED__ = ${legalConfigured}</script>` + head.innerHTML
+        head.innerHTML = `<script>globalThis.__NODE__ = true;globalThis.__RISU_SHARED_SAVE__ = ${!!shared};globalThis.__RISU_LEGAL_CONFIGURED__ = ${legalConfigured}</script>` + head.innerHTML
         
         res.send(root.toString())
     } catch (error) {
@@ -925,163 +932,73 @@ const reverseProxyFunc_get = async (req, res, next) => {
     }
 }
 
-let accessTokenCache = {
-    token: null,
-    expiry: 0
-}
-async function getSionywAccessToken() {
-    if(accessTokenCache.token && Date.now() < accessTokenCache.expiry){
-        return accessTokenCache.token;
-    }
-    //Schema of the client data file
-    // {
-    //     refresh_token: string;
-    //     client_id: string;
-    //     client_secret: string;
-    // }
-    
-    const clientDataPath = path.join(process.cwd(), 'save', '__sionyw_client_data.json');
-    let refreshToken = ''
-    let clientId = ''
-    let clientSecret = ''
-    if(!existsSync(clientDataPath)){
-        throw new Error('No Sionyw client data found');
-    }
-    const clientDataRaw = readFileSync(clientDataPath, 'utf-8');
-    const clientData = JSON.parse(clientDataRaw);
-    refreshToken = clientData.refresh_token;
-    clientId = clientData.client_id;
-    clientSecret = clientData.client_secret;
-
-    //Oauth Refresh Token Flow
-    
-    const tokenResponse = await fetch('account.sionyw.com/account/api/oauth/token', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/x-www-form-urlencoded'
-        },
-        body: new URLSearchParams({
-            grant_type: 'refresh_token',
-            refresh_token: refreshToken,
-            client_id: clientId,
-            client_secret: clientSecret
-        })
-    })
-
-    if(!tokenResponse.ok){
-        throw new Error('Failed to refresh Sionyw access token');
-    }
-
-    const tokenData = await tokenResponse.json();
-
-    //Update the refresh token in the client data file
-    if(tokenData.refresh_token && tokenData.refresh_token !== refreshToken){
-        clientData.refresh_token = tokenData.refresh_token;
-        writeFileSync(clientDataPath, JSON.stringify(clientData), 'utf-8');
-    }
-
-    accessTokenCache.token = tokenData.access_token;
-    accessTokenCache.expiry = Date.now() + (tokenData.expires_in * 1000) - (5 * 60 * 1000); //5 minutes early
-
-    return tokenData.access_token;
-}
-
-
 async function hubProxyFunc(req, res) {
-    const excludedHeaders = [
-        'content-encoding',
-        'content-length',
-        'transfer-encoding'
-    ];
-
     try {
-        const hubOrigin = new URL(hubURL).origin;
-        const pathAndQuery = req.originalUrl.replace(/^\/hub-proxy/, '');
-        const externalURL = new URL(hubURL + pathAndQuery);
-        if (externalURL.origin !== hubOrigin) {
-            res.status(400).send({ error: 'Invalid hub path' });
-            return;
+        const externalURL = new URL(req.originalUrl.slice('/hub-proxy'.length), hubURL);
+        if (externalURL.origin !== hubURL || externalURL.username || externalURL.password) {
+            return res.status(400).send({ error: 'Invalid hub path' });
         }
 
-        const headersToSend = { ...req.headers };
-        delete headersToSend.host;
-        delete headersToSend.connection;
-        delete headersToSend['content-length'];
-        delete headersToSend['x-risu-node-path'];
-        delete headersToSend['risu-auth'];
-        delete headersToSend.cookie;
+        // Pages (especially login) must run on the official origin, not alongside local saves.
+        if (/^\/hub\/(?:login|register)(?:\/|$)/.test(externalURL.pathname)) {
+            return res.status(404).end();
+        }
 
-        headersToSend.origin = hubOrigin;
-
-        //if Authorization header is "Server-Auth, set the token to be Server-Auth
-        if(headersToSend['Authorization'] === 'X-Node-Server-Auth'){
-            //this requires password auth
-            if(!await checkAuth(req, res)){
-                return;
+        // Never pass through the node session, cookies, referer, or reverse-proxy identity headers.
+        const headers = new Headers({ origin: hubURL });
+        for (const name of ['content-type', 'x-risuai-info', 'x-risu-api-version', 'if-none-match', 'if-modified-since']) {
+            if (req.headers[name]) headers.set(name, req.headers[name]);
+        }
+        const accountRequest = /^\/(?:api\/account\/|hub\/(?:account\/|backup\/|remove$))/.test(externalURL.pathname);
+        if (accountRequest) {
+            for (const name of ['x-risu-auth', 'x-risu-key', 'x-risu-session', 'x-risu-save-date', 'x-format', 'x-action']) {
+                if (req.headers[name]) headers.set(name, req.headers[name]);
             }
-
-            headersToSend['Authorization'] = "Bearer " + await getSionywAccessToken();
-            delete headersToSend['risu-auth'];
-        }
-        
-        
-        const response = await fetch(externalURL, {
-            method: req.method,
-            headers: headersToSend,
-            body: req.method !== 'GET' && req.method !== 'HEAD' ? req.body : undefined,
-            redirect: 'manual',
-            duplex: 'half'
-        });
-        
-        for (const [key, value] of response.headers.entries()) {
-            // Skip encoding-related headers to prevent double decoding
-            if (excludedHeaders.includes(key.toLowerCase())) {
-                continue;
+            if (req.headers.authorization?.startsWith('Bearer ')) {
+                headers.set('authorization', req.headers.authorization);
             }
-            res.setHeader(key, value);
         }
+
+        const options = { method: req.method, headers, redirect: 'manual' };
+        if (req.method === 'POST') {
+            if (req.is('application/json')) options.body = JSON.stringify(req.body);
+            else if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) options.body = req.body;
+        }
+        let response = await fetch(externalURL, options);
+        if (response.status >= 300 && response.status < 400 && response.headers.has('location')) {
+            await response.body?.cancel();
+            const redirect = new URL(response.headers.get('location'), externalURL);
+            if (redirect.origin !== hubURL || redirect.username || redirect.password) {
+                return res.status(502).send({ error: 'Invalid hub redirect' });
+            }
+            response = await fetch(redirect, options);
+        }
+
+        // Only return data, never active documents, redirects, cookies or origin-wide policies.
+        const type = response.headers.get('content-type') || 'application/octet-stream';
+        if (/^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml)\b/i.test(type) || response.headers.has('location')) {
+            await response.body?.cancel();
+            return res.status(502).send({ error: 'Unexpected hub response' });
+        }
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'none'");
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        const dataType = /^(?:application\/json|text\/plain|image\/(?:png|jpeg|webp|gif|avif)|audio\/[\w.+-]+|video\/[\w.+-]+)(?:;|$)/i.test(type);
+        res.setHeader('Content-Type', dataType ? type : 'application/octet-stream');
+        for (const name of ['cache-control', 'etag', 'last-modified', 'www-authenticate', 'x-risu-status', 'x-body-size']) {
+            const value = response.headers.get(name);
+            if (value) res.setHeader(name, value);
+        }
+        if (accountRequest) res.setHeader('Cache-Control', 'no-store');
         res.status(response.status);
-
-        if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
-            const redirectUrl = new URL(response.headers.get('location'), externalURL);
-            if (redirectUrl.origin !== hubOrigin) {
-                res.removeHeader('location');
-                res.status(502).send({ error: 'Hub redirected to a different origin' });
-                return;
-            }
-            const newHeaders = { ...headersToSend };
-            const redirectResponse = await fetch(redirectUrl, {
-                method: req.method,
-                headers: newHeaders,
-                body: req.method !== 'GET' && req.method !== 'HEAD' ? req.body : undefined,
-                redirect: 'manual',
-                duplex: 'half'
-            });
-            for (const [key, value] of redirectResponse.headers.entries()) {
-                if (excludedHeaders.includes(key.toLowerCase())) {
-                    continue;
-                }
-                res.setHeader(key, value);
-            }
-            res.status(redirectResponse.status);
-            if (redirectResponse.body) {
-                await pipeline(redirectResponse.body, res);
-            } else {
-                res.end();
-            }
-            return;
-        }
-        
         if (response.body) {
             await pipeline(response.body, res);
         } else {
             res.end();
         }
-        
     } catch (error) {
         console.error("[Hub Proxy] Error:", error);
         if (!res.headersSent) {
-            res.status(502).send({ error: 'Proxy request failed: ' + error.message });
+            res.status(502).send({ error: 'Hub request failed' });
         } else {
             res.end();
         }
@@ -1256,6 +1173,9 @@ app.get('/api/read', authenticatedRouteLimiter, async (req, res, next) => {
         return;
     }
     try {
+        if (shared && filePath === shared.databaseKey) {
+            return await shared.read(req, res);
+        }
         if(!existsSync(path.join(savePath, filePath))){
             res.send();
         }
@@ -1289,6 +1209,7 @@ app.get('/api/remove', authenticatedRouteLimiter, async (req, res, next) => {
         }
     }
 
+    if (shared) return shared.remove(req, res, filePaths);
     for(const filePath of filePaths){
         try {
             await fs.rm(path.join(savePath, filePath), { force: true });
@@ -1307,7 +1228,7 @@ app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
         return;
     }
     try {
-        const data = (await fs.readdir(path.join(savePath))).map((v) => {
+        const data = (await fs.readdir(savePath)).filter(isHex).map((v) => {
             return Buffer.from(v, 'hex').toString('utf-8')
         })
         res.send({
@@ -1349,6 +1270,7 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
     }
 
     try {
+        if (shared) return await shared.write(req, res, normalizedFilePath, fileContent);
         await fs.writeFile(storageFilePath, fileContent);
         res.send({
             success: true

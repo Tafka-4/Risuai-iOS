@@ -129,7 +129,7 @@ vi.mock('src/ts/process/modules', () => ({ moduleUpdate: () => {} }))
 vi.mock('src/ts/process/scripts', () => ({ resetScriptCache: () => {} }))
 vi.mock('src/ts/drive/drive', () => ({ syncDrive: () => {} }))
 vi.mock('src/ts/kei/backup', () => ({ saveDbKei: async () => {} }))
-vi.mock('src/ts/platform', () => ({ isTauri: false, isNodeServer: false }))
+vi.mock('src/ts/platform', () => ({ isTauri: false, isNodeServer: false, isSharedServer: false }))
 
 // The production loop intentionally lives for the application lifetime. One test
 // owns one loop; fake timers are discarded at teardown. No encoder/tracker mocks.

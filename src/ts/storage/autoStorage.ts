@@ -1,6 +1,6 @@
 import localforage from "localforage"
 import { replaceDbResources } from "../globalApi.svelte"
-import { isNodeServer } from "src/ts/platform"
+import { isNodeServer, isSharedServer } from "src/ts/platform"
 import { NodeStorage } from "./nodeStorage"
 import { OpfsStorage } from "./opfsStorage"
 import { alertError, alertInput, alertSelect, alertStore } from "../alert"
@@ -8,6 +8,7 @@ import { getDatabase, type Database } from "./database.svelte"
 import { AccountStorage } from "./accountStorage"
 import { decodeRisuSave, encodeRisuSave } from "./risuSave";
 import { saveKV } from "./saveKV";
+import { seedSharedStorage } from "./sharedSeed"
 import { language } from "src/lang"
 import { isSionywActive } from "../sionyw"
 
@@ -15,6 +16,8 @@ export class AutoStorage{
     isAccount:boolean = false
 
     realStorage:LocalForage|NodeStorage|OpfsStorage|AccountStorage
+    // Concurrent startup reads share the prompt; release the save bytes once it finishes.
+    private initialSharedRead?: Promise<Buffer> | null
 
     async setItem(key:string, value:Uint8Array):Promise<string|null> {
         await this.Init()
@@ -26,8 +29,24 @@ export class AutoStorage{
     }
     async getItem(key:string):Promise<Buffer> {
         await this.Init()
+        if(isSharedServer && key === 'database/database.bin' && this.initialSharedRead !== null){
+            this.initialSharedRead ??= this.readSharedDatabase(key)
+            try {
+                return await this.initialSharedRead
+            } finally {
+                this.initialSharedRead = null
+            }
+        }
         return await this.realStorage.getItem(key)
+    }
 
+    private async readSharedDatabase(key:string) {
+        const server = this.realStorage as NodeStorage
+        const existing = await server.getItem(key)
+        if(existing !== null){
+            return existing
+        }
+        return await seedSharedStorage(server, key)
     }
     async keys():Promise<string[]>{
         await this.Init()
@@ -40,6 +59,9 @@ export class AutoStorage{
     }
 
     async checkAccountSync(){
+        if(isSharedServer){
+            return false
+        }
         if(this.isAccount){
             return true
         }
@@ -186,6 +208,10 @@ export class AutoStorage{
 
     async Init(){
         if(!this.realStorage){
+            if(isSharedServer){
+                this.realStorage = new NodeStorage()
+                return
+            }
             if(localStorage.getItem('accountst') === 'able'){
                 this.realStorage = new AccountStorage()
                 this.isAccount = true
