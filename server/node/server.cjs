@@ -18,7 +18,7 @@ const http = require('http');
 const path = require('path');
 const net = require('net');
 const htmlparser = require('node-html-parser');
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
+const { existsSync, mkdirSync, writeFileSync } = require('fs');
 const fs = require('fs/promises')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
@@ -54,8 +54,6 @@ const sslPath = path.join(process.cwd(), 'server/node/ssl/certificate');
 const hubURL = 'https://sv.risuai.xyz'; 
 const openid = require('openid-client');
 
-let password = ''
-let knownPublicKeysHashes = []
 
 const savePath = path.join(process.cwd(), "save")
 if(!existsSync(savePath)){
@@ -63,13 +61,10 @@ if(!existsSync(savePath)){
 }
 
 const shared = process.env.RISU_SHARED_SAVE === '1' ? require('./sharedSave.cjs')(savePath) : null;
-const passwordPath = path.join(process.cwd(), 'save', '__password')
-if(existsSync(passwordPath)){
-    password = readFileSync(passwordPath, 'utf-8')
-}
+const credentials = require('./passwordStore.cjs')(savePath);
 
 // One-time token for the first password setup, only shown in the server log
-let setupToken = password === '' ? crypto.randomBytes(32).toString('hex') : ''
+let setupToken = credentials.configured ? '' : crypto.randomBytes(32).toString('hex')
 
 function isValidSetupToken(token) {
     if (!setupToken || typeof token !== 'string') {
@@ -88,11 +83,6 @@ function logSetupLink(protocol, port) {
     console.log(`[Server] ${protocol}://localhost:${port}/#setup=${setupToken}`);
 }
 
-const knownPublicKeysPath = path.join(process.cwd(), 'save', '__known_public_key_hashes.json')
-if(existsSync(knownPublicKeysPath)){
-    const knownPublicKeysRaw = readFileSync(knownPublicKeysPath, 'utf-8');
-    knownPublicKeysHashes = JSON.parse(knownPublicKeysRaw);
-}
 
 const authCodePath = path.join(process.cwd(), 'save', '__authcode')
 const hexRegex = /^[0-9a-fA-F]+$/;
@@ -173,7 +163,7 @@ async function isAuthorizedJwtHeader(authHeader) {
         }
 
         const pubKeyHash = await hashJSON(jsonPayload.pub);
-        if (!knownPublicKeysHashes.includes(pubKeyHash)) {
+        if (!credentials.knows(pubKeyHash)) {
             return false;
         }
 
@@ -707,12 +697,11 @@ async function checkAuth(req, res, returnOnlyStatus = false){
 
         //check if public key is known
         const pubKeyHash = await hashJSON(jsonPayload.pub)
-        if(!knownPublicKeysHashes.includes(pubKeyHash)){
-            console.log('Unknown public key')
+        if(!credentials.knows(pubKeyHash)){
             if(returnOnlyStatus){
                 return false;
             }
-            res.status(400).send({
+            res.status(401).send({
                 error:'Unknown Public Key'
             });
             return false
@@ -761,7 +750,9 @@ async function checkAuth(req, res, returnOnlyStatus = false){
             return false
         }
         
-        return true   
+        res.locals.deviceKey = pubKeyHash
+        res.locals.passwordProof = jsonPayload.passwordProof
+        return true
     } catch (error) {
         console.log(error)
         if(returnOnlyStatus){
@@ -1076,21 +1067,9 @@ app.delete('/proxy-stream-jobs/:jobId', authenticatedRouteLimiter, async (req, r
     res.send({ success: true });
 });
 
-// app.get('/api/password', async(req, res)=> {
-//     if(password === ''){
-//         res.send({status: 'unset'})
-//     }
-//     else if(req.body.password && req.body.password.trim() === password.trim()){
-//         res.send({status:'correct'})
-//     }
-//     else{
-//         res.send({status:'incorrect'})
-//     }
-// })
-
 app.get('/api/test_auth', authRouteLimiter, async(req, res) => {
 
-    if(!password){
+    if(!credentials.configured){
         res.send({status: 'unset'})
     }
     else if(!await checkAuth(req, res, true)){
@@ -1102,19 +1081,32 @@ app.get('/api/test_auth', authRouteLimiter, async(req, res) => {
 })
 
 app.post('/api/login', loginRouteLimiter, async (req, res) => {
-    if(password === ''){
+    if(!credentials.configured){
         res.status(400).send({error: 'Password not set'})
         return;
     }
-    if(typeof req.body?.password === 'string' && req.body.password && req.body.password.trim() === password.trim()){
-        knownPublicKeysHashes.push(await hashJSON(req.body.publicKey))
-        writeFileSync(knownPublicKeysPath, JSON.stringify(knownPublicKeysHashes), 'utf-8')
+    const {password, publicKey} = req.body ?? {}
+    if(typeof password === 'string' && password && publicKey && await credentials.login(password.trim(), await hashJSON(publicKey))){
         res.send({status:'success'})
     }
     else{
         res.status(400).send({error: 'Password incorrect'})
     }
 })
+
+// Ordinary API tokens cannot authorize a password change. The registered browser
+// must sign a fresh challenge, which is invalidated by rotation or server restart.
+app.get('/api/password_challenge', authRouteLimiter, async (req, res) => {
+    if (!await checkAuth(req, res, true)) return res.sendStatus(401);
+    res.json({ challenge: credentials.challenge });
+});
+
+app.post('/api/change_password', loginRouteLimiter, async (req, res) => {
+    if (!await checkAuth(req, res, true)) return res.sendStatus(401);
+    const status = await credentials.change(res.locals.deviceKey, res.locals.passwordProof, req.body?.newPassword);
+    if (status === 'unauthorized') return res.sendStatus(401);
+    res.status(status === 'success' ? 200 : 400).json({ status });
+});
 
 app.post('/api/crypto', async (req, res) => {
     try {
@@ -1128,7 +1120,7 @@ app.post('/api/crypto', async (req, res) => {
 
 
 app.post('/api/set_password', loginRouteLimiter, async (req, res) => {
-    if(password !== ''){
+    if(credentials.configured){
         res.status(400).send("already set")
         return
     }
@@ -1142,13 +1134,12 @@ app.post('/api/set_password', loginRouteLimiter, async (req, res) => {
         return
     }
     try {
-        writeFileSync(passwordPath, newPassword, 'utf-8')
+        if (!await credentials.setup(newPassword)) return res.status(400).send("already set")
     } catch (error) {
         console.error('[Server] Failed to save password:', error)
         res.status(500).send({error: 'Failed to save password'})
         return
     }
-    password = newPassword
     setupToken = ''
     res.send({status: 'success'})
 })

@@ -16,6 +16,7 @@
     import { clearSionywCredentials, isSionywActive, loginToSionyw, testSionywLogin } from "src/ts/sionyw";
     import { cleanColdStorage } from "src/ts/process/coldstorage.svelte";
     import BrowserStorageUsage from "./BrowserStorageUsage.svelte";
+    import ServerPassword from "./ServerPassword.svelte";
 
     let legacyLoginOpen = $state(false)
 
@@ -35,6 +36,10 @@
 </script>
 
 <h2 class="mb-2 text-2xl font-bold mt-2" class:order-first={isSharedServer}>{language.account} & {language.files}</h2>
+
+{#if isNodeServer && !forageStorage.isAccount}
+    <ServerPassword />
+{/if}
 
 <Button
     onclick={async () => {

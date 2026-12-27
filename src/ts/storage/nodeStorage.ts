@@ -125,7 +125,7 @@ export class NodeStorage{
         return base64url(Buffer.from(JSON.stringify(obj), 'utf-8'))
     }
 
-    async createAuth(){
+    async createAuth(passwordProof?: string){
         // Browsers only expose crypto.subtle in secure contexts (HTTPS or localhost)
         if(!globalThis.crypto?.subtle){
             throw new Error(
@@ -143,6 +143,7 @@ export class NodeStorage{
         const payload = {
             iat: date,
             exp: date + 5 * 60, //5 minutes expiration
+            passwordProof,
             pub: await crypto.subtle.exportKey('jwk', keyPair.publicKey)
         }
         const sig = await crypto.subtle.sign(
@@ -191,19 +192,32 @@ export class NodeStorage{
 
     }
 
-    async setItem(key:string, value:Uint8Array) {
+    // A password rotation revokes other browsers. Re-register in place instead
+    // of reloading the tab and losing an unsaved draft or a pending write.
+    private async storageRequest(url: string, options: RequestInit) {
         await this.checkAuth()
+        const send = async () => fetch(url, {
+            ...options,
+            headers: { ...options.headers, 'risu-auth': await this.createAuth() }
+        })
+        const response = await send()
+        if (response.status !== 401) return response
+        this.authChecked = false
+        await this.checkAuth()
+        return send()
+    }
+
+    async setItem(key:string, value:Uint8Array) {
         const context = getSetItemContext(key, value.byteLength)
         let response:Response
         try {
-            response = await fetch('/api/write', {
+            response = await this.storageRequest('/api/write', {
                 method: "POST",
                 body: value as any,
                 headers: {
                     ...this.writeCondition(),
                     'content-type': 'application/octet-stream',
-                    'file-path': Buffer.from(key, 'utf-8').toString('hex'),
-                    'risu-auth': await this.createAuth()
+                    'file-path': Buffer.from(key, 'utf-8').toString('hex')
                 }
             })
         } catch (error) {
@@ -233,14 +247,12 @@ export class NodeStorage{
     }
 
     private async read(key: string, revision?: string) {
-        await this.checkAuth()
-        return fetch('/api/read', {
+        return this.storageRequest('/api/read', {
             method: "GET",
             cache: 'no-store',
             headers: {
                 ...(revision ? { 'if-none-match': revision } : {}),
-                'file-path': Buffer.from(key, 'utf-8').toString('hex'),
-                'risu-auth': await this.createAuth()
+                'file-path': Buffer.from(key, 'utf-8').toString('hex')
             }
         })
     }
@@ -259,13 +271,7 @@ export class NodeStorage{
         return data
     }
     async keys():Promise<string[]>{
-        await this.checkAuth()
-        const da = await fetch('/api/list', {
-            method: "GET",
-            headers:{
-                'risu-auth': await this.createAuth()
-            }
-        })
+        const da = await this.storageRequest('/api/list', { method: "GET" })
         if(da.status < 200 || da.status >= 300){
             throw "listItem Error"
         }
@@ -280,7 +286,6 @@ export class NodeStorage{
         if(keys.length === 0){
             return
         }
-        await this.checkAuth()
         const chunks:string[] = []
         for(const item of keys){
             const encodedKey = Buffer.from(item, 'utf-8').toString('hex')
@@ -293,12 +298,11 @@ export class NodeStorage{
             }
         }
         for(const chunk of chunks){
-            const da = await fetch('/api/remove', {
+            const da = await this.storageRequest('/api/remove', {
                 method: "GET",
                 headers: {
                     ...this.writeCondition(),
-                    'file-path': chunk,
-                    'risu-auth': await this.createAuth()
+                    'file-path': chunk
                 }
             })
             checkRevision(da)
@@ -312,69 +316,58 @@ export class NodeStorage{
         }
     }
 
-    private async checkAuth(){
+    private authenticating?: Promise<void>
 
-        if(!this.authChecked){
-            const data = await (await fetch('/api/test_auth',{
-                headers: {
-                    'risu-auth': await this.createAuth()
-                }
-            })).json()
+    private async checkAuth() {
+        if (this.authChecked) return
+        this.authenticating ??= this.authenticate().finally(() => { this.authenticating = undefined })
+        await this.authenticating
+    }
 
-            let status = data.status
-            if(status === 'unset'){
-                const setupToken = new URLSearchParams(location.hash.slice(1)).get('setup')
-                if(!setupToken){
-                    alertError(language.nodeSetupLinkRequired)
-                    await waitAlert()
-                    throw language.nodeSetupLinkRequired
-                }
-                const input = await promptPassword(language.setNodePassword)
-                const s = await fetch('/api/set_password',{
-                    method: "POST",
-                    body:JSON.stringify({
-                        password: input,
-                        setupToken: setupToken
-                    }),
-                    headers: {
-                        'content-type': 'application/json'
-                    }
-                })
-                if(s.status >= 200 && s.status < 300){
-                    history.replaceState(null, '', location.pathname + location.search)
-                    //setting the password doesn't register this device, so log in with it right away
-                    await this.loginWithPassword(input)
-                    this.authChecked = true
-                    return await this.createAuth()
-                }
-                const body = await s.text()
-                if(body !== 'already set'){
-                    let message = `Password setup failed (${s.status})`
+    private async authenticate() {
+        const test = await fetch('/api/test_auth', {
+            headers: { 'risu-auth': await this.createAuth() }
+        })
+        if (!test.ok) throw new Error(`Server authentication failed (${test.status})`)
+        const { status } = await test.json()
+        if (status === 'unset') {
+            const setupToken = new URLSearchParams(location.hash.slice(1)).get('setup')
+            if (!setupToken) {
+                alertError(language.nodeSetupLinkRequired)
+                await waitAlert()
+                throw language.nodeSetupLinkRequired
+            }
+            const password = await promptPassword(language.setNodePassword)
+            const setup = await fetch('/api/set_password', {
+                method: 'POST',
+                body: JSON.stringify({ password, setupToken }),
+                headers: { 'content-type': 'application/json' }
+            })
+            if (setup.ok) {
+                history.replaceState(null, '', location.pathname + location.search)
+                // First-time setup sets the password; login registers this device.
+                this.authChecked = await this.loginWithPassword(password)
+                if (this.authChecked) return
+            } else {
+                const body = await setup.text()
+                // If another tab won the setup race, use the normal login prompt.
+                if (body !== 'already set') {
+                    let message = `Password setup failed (${setup.status})`
                     try {
-                        const parsed = JSON.parse(body)
-                        if(parsed?.error){
-                            message = parsed.error
-                        }
+                        message = JSON.parse(body)?.error || message
                     } catch {}
                     alertError(message)
                     await waitAlert()
                     throw message
                 }
-                //another tab set the password first, so ask for it like on a new device
-                status = 'incorrect'
-            }
-            if(status === 'incorrect'){
-                while (!await this.loginWithPassword(await promptPassword(language.inputNodePassword))) {
-                    // An incorrect password can be retried without reloading the application.
-                }
-                this.authChecked = true
-                return await this.createAuth()
-
-            }
-            else{
-                this.authChecked = true
             }
         }
+        if (status !== 'success') {
+            while (!await this.loginWithPassword(await promptPassword(language.inputNodePassword))) {
+                // An incorrect password can be retried without reloading the application.
+            }
+        }
+        this.authChecked = true
     }
 
     private async loginWithPassword(password:string){
@@ -414,6 +407,32 @@ const sharedNodeStorage = new NodeStorage()
 
 export async function getNodeServerProxyAuth() {
     return await sharedNodeStorage.getProxyAuth()
+}
+
+export async function changeNodePassword(newPassword: string) {
+    const challengeResponse = await fetch('/api/password_challenge', {
+        cache: 'no-store',
+        headers: { 'risu-auth': await sharedNodeStorage.createAuth() }
+    })
+    if (challengeResponse.status === 401) return language.nodePasswordReauth
+    if (!challengeResponse.ok) return language.nodePasswordFailed
+    const { challenge } = await challengeResponse.json()
+    const proof = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(challenge + newPassword))
+    const response = await fetch('/api/change_password', {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/json',
+            'risu-auth': await sharedNodeStorage.createAuth(Buffer.from(proof).toString('hex'))
+        },
+        body: JSON.stringify({ newPassword })
+    })
+    if (response.status === 401) return language.nodePasswordReauth
+    if (response.status === 429) return language.nodePasswordRateLimit
+    const { status } = await response.json()
+    if (response.ok && status === 'success') return null
+    if (status === 'unchanged') return language.nodePasswordUnchanged
+    if (status === 'invalid') return language.nodePasswordLength
+    return language.nodePasswordFailed
 }
 
 async function promptPassword(label: string) {
