@@ -6,6 +6,8 @@ import { NodeTransferError, nodeTransfers } from "../network/nodeTransfers"
 import { writable } from "svelte/store"
 
 const databaseKey = 'database/database.bin'
+export const nodeChunkSize = 8 * 1024 ** 2
+const maxFileSize = 2 * 1024 ** 3
 export const sharedSaveStatus = writable<'online' | 'offline' | 'conflict'>('online')
 
 function checkRevision(response: Response) {
@@ -214,16 +216,47 @@ export class NodeStorage{
     }
 
     async setItem(key:string, value:Uint8Array) {
-        const context = getSetItemContext(key, value.byteLength)
+        if (value.byteLength <= nodeChunkSize) {
+            await this.writePart(key, value, this.writeCondition())
+            return
+        }
+        await this.uploadChunks(value.byteLength, (start, end) => ({
+            bytes: value.subarray(start, end),
+            key
+        }))
+    }
+
+    // A streamed RISUM asset's content-addressed key is known only after the last block.
+    async uploadChunks(total: number, read: (start: number, end: number) =>
+        { bytes: Uint8Array, key: string } | Promise<{ bytes: Uint8Array, key: string }>) {
+        if (total > maxFileSize) throw new NodeTransferError(language.nodeFileTooLarge)
+        const id = crypto.randomUUID()
+        const condition = this.writeCondition()
+        for (let start = 0; start < total; start += nodeChunkSize) {
+            const end = Math.min(total, start + nodeChunkSize)
+            const { bytes, key } = await read(start, end)
+            if (bytes.length !== end - start) throw new NodeTransferError('Incomplete upload block')
+            const final = end === total
+            await this.writePart(final ? key : null, bytes, {
+                ...condition,
+                'upload-id': id,
+                'content-range': `bytes ${start}-${end - 1}/${total}`
+            }, end)
+            if (final) return key
+        }
+    }
+
+    private async writePart(key: string | null, value: Uint8Array, headers: Record<string, string>, end?: number) {
+        const context = getSetItemContext(key ?? 'partial upload', value.byteLength)
         let response:Response
         try {
             const result = await this.storageRequest('/api/write', {
                 method: "POST",
                 body: value as any,
                 headers: {
-                    ...this.writeCondition(),
+                    ...headers,
                     'content-type': 'application/octet-stream',
-                    'file-path': Buffer.from(key, 'utf-8').toString('hex')
+                    ...(key && { 'file-path': Buffer.from(key, 'utf-8').toString('hex') })
                 }
             })
             response = result.response
@@ -250,6 +283,9 @@ export class NodeStorage{
         }
         if(data.error){
             throw new Error(`Node storage setItem failed.\n${context}\nServer: ${formatUnknownError(data.error)}`)
+        }
+        if (key === null ? response.status !== 202 || data.received !== end : data.success !== true) {
+            throw new NodeTransferError('Server did not confirm the storage write')
         }
         if (isSharedServer && key === databaseKey) this.revision = response.headers.get('etag')
     }

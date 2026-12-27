@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('src/lang', () => ({
-    language: { sharedSaveConflict: 'Conflict' }
+    language: { sharedSaveConflict: 'Conflict', nodeFileTooLarge: 'File exceeds 2 GiB' }
 }))
 
 vi.mock('../platform', () => ({ isSharedServer: true }))
@@ -18,7 +18,7 @@ vi.mock('../util', () => ({
     saveKeypairStore: vi.fn()
 }))
 
-import { NodeStorage } from './nodeStorage'
+import { NodeStorage, nodeChunkSize } from './nodeStorage'
 
 describe('NodeStorage.setItem', () => {
     const fetchMock = vi.fn()
@@ -82,6 +82,37 @@ describe('NodeStorage.setItem', () => {
         expect(Number(retry[1].headers['risu-auth']) - Number(first[1].headers['risu-auth'])).toBeGreaterThanOrEqual(1000)
     })
 
+    it('writes a multi-part value in order and publishes the key only at the final byte', async () => {
+        const bytes = new Uint8Array(nodeChunkSize + 1)
+        bytes[0] = 31
+        bytes[nodeChunkSize] = 44
+        fetchMock
+            .mockResolvedValueOnce(Response.json({ received: nodeChunkSize }, { status: 202 }))
+            .mockResolvedValueOnce(Response.json({ success: true }))
+        await storage.setItem('assets/large', bytes)
+        const [first, last] = fetchMock.mock.calls.map(call => call[1])
+        expect(first.headers['file-path']).toBeUndefined()
+        expect(first.headers['content-range']).toBe(`bytes 0-${nodeChunkSize - 1}/${bytes.length}`)
+        expect(first.headers['upload-id']).toBe(last.headers['upload-id'])
+        expect(first.body[0]).toBe(31)
+        expect(last.headers['file-path']).toBe(Buffer.from('assets/large').toString('hex'))
+        expect(last.headers['content-range']).toBe(`bytes ${nodeChunkSize}-${nodeChunkSize}/${bytes.length}`)
+        expect(last.body).toEqual(new Uint8Array([44]))
+    })
+
+    it('rejects an oversized file before decoding the first block', async () => {
+        const read = vi.fn()
+        await expect(storage.uploadChunks(2 * 1024 ** 3 + 1, read)).rejects.toThrow('File exceeds 2 GiB')
+        expect(read).not.toHaveBeenCalled()
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('does not send the rest of an upload when the server acknowledged a different offset', async () => {
+        fetchMock.mockResolvedValueOnce(Response.json({ received: 42 }, { status: 202 }))
+        await expect(storage.setItem('assets/large', new Uint8Array(nodeChunkSize + 1))).rejects.toThrow('did not confirm')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
     it('includes storage context and JSON server details for HTTP errors', async () => {
         fetchMock.mockResolvedValue(new Response(JSON.stringify({
             error: 'Failed to write storage item',
@@ -109,7 +140,7 @@ describe('NodeStorage.setItem', () => {
         fetchMock.mockResolvedValue(new Response(JSON.stringify({
             error: 'Storage payload is too large',
             code: 'PAYLOAD_TOO_LARGE',
-            message: 'Storage writes are limited to 100 MiB.'
+            message: 'Storage writes are limited to 2 GiB per file.'
         }), {
             status: 413,
             statusText: 'Payload Too Large',
@@ -120,7 +151,7 @@ describe('NodeStorage.setItem', () => {
 
         await expect(storage.setItem('assets/example', new Uint8Array(3))).rejects.toThrow(
             'HTTP: 413 Payload Too Large\n' +
-            'Server: Storage payload is too large | PAYLOAD_TOO_LARGE | Storage writes are limited to 100 MiB.'
+            'Server: Storage payload is too large | PAYLOAD_TOO_LARGE | Storage writes are limited to 2 GiB per file.'
         )
     })
 

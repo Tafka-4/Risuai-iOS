@@ -1,7 +1,8 @@
 import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait } from "../alert"
 import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
-import { AppendableBuffer, downloadFile, LocalWriter, readImage, saveAsset } from "../globalApi.svelte"
+import { AppendableBuffer, downloadFile, forageStorage, LocalWriter, readImage, saveAsset, saveNodeAssetChunks } from "../globalApi.svelte"
+import { nodeChunkSize } from "../storage/nodeStorage"
 import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
 import { v4 } from "uuid"
 import { convertExternalLorebook } from "./lorebook.svelte"
@@ -173,6 +174,7 @@ export async function readModule(source:Buffer|File, arg:{
         throw new Error("Invalid module data")
     }
 
+    const streamAssets = isNodeServer && !forageStorage.isAccount
     const maxConcurrentAssetSaves = isNodeServer ? maxNodeTransfers : 10
     const retryDelayMs = 5000
     const maxRetries = 3
@@ -200,14 +202,24 @@ export async function readModule(source:Buffer|File, arg:{
         const runTask = (task: AssetTask) => {
             const promise = (async () => {
                 try {
-                    const decoded = await decodeRPack(task.data ?? await readAssetData(task))
                     const asset = module.assets[task.index]
-                    // Legacy exports can compress images to WebP or JPEG without updating the original extension.
-                    const type = getImageType(decoded)
-                    const extension = type === 'Unknown'
-                        ? (typeof asset[2] === 'string' && asset[2].match(/(?:^|\.)([a-z0-9]+)$/i)?.[1]) || ''
-                        : type.toLowerCase()
-                    asset[1] = await saveAsset(decoded, '', extension)
+                    // Legacy exports can compress images without updating their original extension.
+                    const extension = (data: Uint8Array) => {
+                        const type = getImageType(data)
+                        return type === 'Unknown'
+                            ? (typeof asset[2] === 'string' && asset[2].match(/(?:^|\.)([a-z0-9]+)$/i)?.[1]) || ''
+                            : type.toLowerCase()
+                    }
+                    if (streamAssets && task.length > nodeChunkSize) {
+                        asset[1] = await saveNodeAssetChunks(task.length, async (start, end) => {
+                            alertWait(`Loading... (Adding Assets ${completed} / ${totalAssets}) ${Math.floor(start * 100 / task.length)}%`)
+                            const bytes = await readAssetData({ ...task, offset: task.offset + start, length: end - start })
+                            return decodeRPack(bytes)
+                        }, extension)
+                    } else {
+                        const decoded = await decodeRPack(task.data ?? await readAssetData(task))
+                        asset[1] = await saveAsset(decoded, '', extension(decoded))
+                    }
                     completed += 1
                 } catch (error) {
                     if (error instanceof NodeTransferError) {
@@ -253,11 +265,14 @@ export async function readModule(source:Buffer|File, arg:{
                 throw new Error(`Empty module asset at index ${index}`)
             }
             const offset = pos
-            yield {
-                index,
-                offset,
-                length,
-                data: await readData(length)
+            if (streamAssets && length > nodeChunkSize) {
+                if (length > (source instanceof File ? source.size : source.length) - pos) {
+                    throw new RangeError('Unexpected end of module data')
+                }
+                pos += length
+                yield { index, offset, length }
+            } else {
+                yield { index, offset, length, data: await readData(length) }
             }
         }
         if(await readByte() !== 0){

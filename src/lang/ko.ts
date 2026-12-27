@@ -814,6 +814,7 @@ export const languageKorean = {
     "sharedReloadConfirm": "이 기기에서 저장하지 못한 변경 내용을 버리고 서버 데이터를 불러올까요?",
     "sharedSaveOffline": "동기화 재시도 중이에요. 이 화면을 닫지 마세요.",
     "nodeTransferPaused": "서버 요청 제한으로 잠시 기다리고 있어요. 제한이 풀리면 자동으로 이어서 전송해요.",
+    "nodeFileTooLarge": "서버에 저장할 수 있는 파일은 개당 최대 2GiB예요. RISUM은 모듈 전체가 아니라 개별 에셋에 이 제한이 적용돼요.",
     "setNodePassword": "다른 기기에서도 사용할 개인 서버 비밀번호를 정해주세요. Risu 계정 비밀번호와는 별개예요.",
     "nodeSetupLinkRequired": "이 서버에는 아직 비밀번호가 없습니다. 서버 로그에 출력된 설정 링크(#setup=... 포함)를 열어 비밀번호를 정해주세요.",
     "inputNodePassword": "개인 서버 비밀번호를 입력해주세요. Risu 계정 비밀번호와는 별개예요.",

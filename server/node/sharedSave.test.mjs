@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import express from 'express'
 import sharedSave from './sharedSave.cjs'
+import storageWrite from './storageWrite.cjs'
 
 test('concurrent devices cannot overwrite the winning save, its files or its backup', async (t) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'risu-save-'))
@@ -13,26 +14,28 @@ test('concurrent devices cannot overwrite the winning save, its files or its bac
     let store = sharedSave(dir)
     const asset = Buffer.from('assets/avatar').toString('hex')
     const app = express()
-    app.use(express.raw({ type: '*/*' }))
     app.get('/', (req, res) => store.read(req, res))
-    app.post('/', (req, res) => store.write(req, res, store.databaseKey, req.body))
-    app.post('/asset', (req, res) => store.write(req, res, asset, req.body))
+    app.post('/', storageWrite(dir, store))
     app.delete('/asset', (req, res) => store.remove(req, res, [asset]))
     const server = app.listen(0, '127.0.0.1')
     t.onTestFinished(() => server.close())
     await new Promise((resolve) => server.once('listening', resolve))
     const url = `http://127.0.0.1:${server.address().port}/`
-    const put = (tag, body, suffix = '') => fetch(url + suffix, { method: 'POST', headers: { 'if-match': tag }, body })
+    const put = (tag, body, name = store.databaseKey) => fetch(url, {
+        method: 'POST',
+        headers: { 'if-match': tag, 'file-path': name, 'content-type': 'application/octet-stream' },
+        body
+    })
     const empty = await fetch(url)
     assert.equal(await empty.text(), '')
     const first = (await put(empty.headers.get('etag'), 'first')).headers.get('etag')
-    assert.equal((await put(first, 'image', 'asset')).status, 200)
+    assert.equal((await put(first, 'image', asset)).status, 200)
     const writes = await Promise.all([put(first, 'phone'), put(first, 'desktop')])
     assert.deepEqual(writes.map((r) => r.status).sort(), [200, 412])
     const winner = writes[0].ok ? 'phone' : 'desktop'
     const tag = writes.find((r) => r.ok).headers.get('etag')
     assert.equal((await put(first, winner)).status, 200)
-    assert.equal((await put(first, 'stale image', 'asset')).status, 412)
+    assert.equal((await put(first, 'stale image', asset)).status, 412)
     assert.equal((await fetch(url + 'asset', { method: 'DELETE', headers: { 'if-match': first } })).status, 412)
     assert.equal(await fs.readFile(path.join(dir, asset), 'utf8'), 'image')
     store = sharedSave(dir)

@@ -5,3 +5,5 @@
 This is the Node.js server for Risuai, for self-hosting purposes, who want to run Risuai on their own server remotely, without using official server for privacy or other reasons.
 
 To change the server password, open **Settings → Account & Files → Change private server password** in a signed-in browser. Use 12–256 characters. That browser stays signed in; other browsers must sign in again with the new password. This does not change your Risu account password.
+
+Server storage supports files up to **2 GiB each**. For `.risum` imports this applies to each asset, not the whole module. Keep the browser open until import finishes. If interrupted, select the file again; incomplete uploads do not replace saved files.

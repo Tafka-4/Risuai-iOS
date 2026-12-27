@@ -49,7 +49,8 @@ import { attachFetchLogToResponse, pipeFetchLogEntry } from "./fetchLogPipe";
 import { isTauri, isNodeServer, isSharedServer } from "./platform";
 import { isLocalNetworkUrl } from "./network/localNetwork";
 import { decodeProxyJobWsChunk, formatProxyStreamErrorMessage, parseProxyJobWsEvent } from "./network/proxyJobWs";
-import { getNodeServerProxyAuth, sharedSaveStatus } from "./storage/nodeStorage";
+import { getNodeServerProxyAuth, sharedSaveStatus, type NodeStorage } from "./storage/nodeStorage";
+import { createSHA256 } from "hash-wasm";
 import { OpfsStorage } from "./storage/opfsStorage";
 
 export const forageStorage = new AutoStorage()
@@ -136,6 +137,30 @@ export async function getFileSrc(loc: string) {
 }
 
 let appDataDirPath = ''
+
+// Hash decoded bytes as they are sent. The result uses the same key as saveAsset.
+export async function saveNodeAssetChunks(
+    size: number,
+    read: (start: number, end: number) => Promise<Uint8Array>,
+    extension: (edges: Uint8Array) => string
+) {
+    await forageStorage.Init()
+    const storage = forageStorage.realStorage as NodeStorage
+    const hash = await createSHA256()
+    // Image detection needs the signature and (for JPEG) the final two bytes.
+    const edges = new Uint8Array(14)
+    const path = await storage.uploadChunks(size, async (start, end) => {
+        const bytes = await read(start, end)
+        hash.update(bytes)
+        if (start === 0) edges.set(bytes.subarray(0, 12))
+        if (bytes.length === 1) edges[12] = edges[13]
+        edges.set(bytes.subarray(-2), bytes.length === 1 ? 13 : 12)
+        const key = end === size ? `assets/${hash.digest('hex')}.${extension(edges) || 'png'}` : ''
+        return { bytes, key }
+    })
+    webAssetSource.invalidate(path)
+    return path
+}
 
 /**
  * Reads an image file and returns its data.
