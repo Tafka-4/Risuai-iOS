@@ -2241,21 +2241,6 @@ html.risu-aurora .risu-share-btn {
   font-weight: 500;
 }
 
-html.risu-aurora .risu-share-remove {
-  --aurora-danger: #f87171;
-  background-color: transparent;
-  color: var(--aurora-danger);
-}
-
-html.risu-aurora-light .risu-share-remove {
-  --aurora-danger: #dc2626;
-}
-
-html.risu-aurora .risu-share-remove:hover {
-  border-color: color-mix(in oklab, var(--aurora-danger) 45%, transparent);
-  background-color: color-mix(in oklab, var(--aurora-danger) 12%, transparent);
-}
-
 /* Accordion: one rounded card whose header is a left-aligned row with a chevron */
 html.risu-aurora .risu-accordion {
   border: 1px solid var(--aurora-line);

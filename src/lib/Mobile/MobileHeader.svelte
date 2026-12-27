@@ -21,7 +21,7 @@
             <ArrowLeft />
         </button>
         <span class="font-bold text-lg flex-1 min-w-0 truncate">{DBState.db.characters[$selectedCharID].name}</span>
-        <button class="size-11 grid place-items-center" onclick={() => {
+        <button class="size-11 grid place-items-center" aria-label={language.chatList} onclick={() => {
             MobileSideBar.set(1)
         }}>
             <MenuIcon />

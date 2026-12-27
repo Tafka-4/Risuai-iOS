@@ -7,7 +7,8 @@
     import { CharConfigSubMenu, MobileGUI, ShowRealmFrameStore, selectedCharID, hypaV3ModalOpen } from "../../ts/stores.svelte";
     import { PlusIcon, SmileIcon, TrashIcon, UserIcon, ActivityIcon, BookIcon, User, Braces, Volume2Icon, DownloadIcon, HardDriveUploadIcon, Share2Icon, ImageIcon, ImageOffIcon, ArrowUp, ArrowDown } from '@lucide/svelte'
     import Check from "../UI/GUI/CheckInput.svelte";
-    import { addCharEmotion, addingEmotion, getCharImage, rmCharEmotion, selectCharImg, makeGroupImage, removeChar, changeCharImage } from "../../ts/characters";
+    import { addCharEmotion, addingEmotion, getCharImage, rmCharEmotion, selectCharImg, makeGroupImage, changeCharImage } from "../../ts/characters";
+    import DeleteCharacterButton from "../Others/DeleteCharacterButton.svelte";
     import LoreBook from "./LoreBook/LoreBookSetting.svelte";
     import { alertNormal, alertTOS, showHypaV2Alert } from "../../ts/alert";
     import BarIcon from "./BarIcon.svelte";
@@ -290,6 +291,10 @@
     </div>
 {/if}
 
+
+{#if $CharConfigSubMenu === 0 || $CharConfigSubMenu === 6}
+    <DeleteCharacterButton chara={DBState.db.characters[$selectedCharID]} />
+{/if}
 
 {#if $CharConfigSubMenu === 0}
     {#if DBState.db.characters[$selectedCharID].type !== 'group' && licensed !== 'private'}
@@ -775,9 +780,6 @@
         {/if}
     {/if}
 
-    <Button onclick={async () => {
-        removeChar($selectedCharID, DBState.db.characters[$selectedCharID].name)
-    }} className="mt-2 risu-share-btn risu-share-remove" size="sm">{ DBState.db.characters[$selectedCharID].type === 'group' ? language.removeGroup : language.removeCharacter}</Button>
     
 {:else if $CharConfigSubMenu === 5}
     {#if DBState.db.characters[$selectedCharID].type === 'character'}

@@ -1,13 +1,13 @@
 <script lang="ts">
 
     import Suggestion from './Suggestion.svelte';
-    import { CameraIcon, DatabaseIcon, DicesIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, SparkleIcon, CompassIcon, ChevronRightIcon } from "@lucide/svelte";
+    import { CameraIcon, DatabaseIcon, DicesIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, TrashIcon, XIcon, BrainIcon, ArrowDown, SparkleIcon, CompassIcon, ChevronRightIcon } from "@lucide/svelte";
     import { selectedCharID, PlaygroundStore, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, easyPanelStore, chatPanelStore, onboardingModalStore } from "../../ts/stores.svelte";
     import { tick } from 'svelte';
     import Chat from "./Chat.svelte";
     import { type Message } from "../../ts/storage/database.svelte";
     import { DBState, SizeStore } from 'src/ts/stores.svelte';
-    import { getCharImage } from "../../ts/characters";
+    import { getCharImage, removeChatRoom } from "../../ts/characters";
     import { chatProcessStage, doingChat, sendChat } from "../../ts/process/index.svelte";
     import { sleep } from "../../ts/util";
     import { language } from "../../lang";
@@ -782,6 +782,8 @@
                             openMenu = !openMenu
                             e.stopPropagation()
                         }}
+                            aria-label={language.menu}
+                            aria-expanded={openMenu}
                             class="peer-focus:border-textcolor mr-2 flex border-y border-r border-darkborderc justify-center items-center text-textcolor p-3 rounded-r-md hover:bg-blue-500 hover:text-white transition-colors"
                             style:height={inputHeight}
                     >
@@ -848,6 +850,16 @@
                         {/if}
 
                         
+                        {#if !$ConnectionOpenStore}
+                            <button class="flex items-center min-h-11 gap-2 text-draculared hover:bg-draculared/10 rounded-control disabled:opacity-50"
+                                disabled={$doingChat} onclick={() => {
+                                    openMenu = false
+                                    removeChatRoom(currentCharacter.chats[currentCharacter.chatPage])
+                                }}>
+                                <TrashIcon />{language.deleteCurrentChatRoom}
+                            </button>
+                        {/if}
+
                         {#if DBState.db.enableRisuaiProTools}
                             <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
                                 easyPanelStore.open = !easyPanelStore.open

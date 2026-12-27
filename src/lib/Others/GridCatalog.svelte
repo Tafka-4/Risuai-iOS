@@ -1,8 +1,8 @@
 <script lang="ts">
-    import { changeChar, getCharImage, removeChar } from "../../ts/characters";
+    import { changeChar, getCharImage, removeChar, restoreCharacter } from "../../ts/characters";
+    import DeleteCharacterButton from "./DeleteCharacterButton.svelte";
     import { type Database } from "../../ts/storage/database.svelte";
     import { DBState } from 'src/ts/stores.svelte';
-    import { findCharacterIndexbyId } from "../../ts/util";
     import BarIcon from "../SideBars/BarIcon.svelte";
     import { ArrowLeft, User, Users, SquareMousePointer, TrashIcon, Undo2Icon } from "@lucide/svelte";
     import { selectedCharID } from "../../ts/stores.svelte";
@@ -10,7 +10,6 @@
     import Button from "../UI/GUI/Button.svelte";
     import { language } from "src/lang";
     import { parseMultilangString } from "src/ts/util";
-    import { checkCharOrder } from "src/ts/globalApi.svelte";
     import MobileCharacters from "../Mobile/MobileCharacters.svelte";
     interface Props {
         endGrid?: any;
@@ -120,11 +119,7 @@
                             }}>
                                 <SquareMousePointer />
                             </button>
-                            <button class="hover:text-textcolor text-textcolor2" onclick={() => {
-                                removeChar(char.chaId, char.name)
-                            }}>
-                                <TrashIcon />
-                            </button>
+                            <DeleteCharacterButton chara={DBState.db.characters[char.index]} compact />
                         </div>
                     </div>
                 </div>
@@ -138,14 +133,8 @@
                         <h4 class="text-textcolor font-bold text-lg mb-1">{char.name || "Unnamed"}</h4>
                         <span class="text-textcolor2">{parseMultilangString(char.desc)['en'] || parseMultilangString(char.desc)['xx'] || 'No description'}</span>
                         <div class="flex gap-2 justify-end">
-                            <button class="hover:text-textcolor text-textcolor2" onclick={() => {
-                                const restoreIdx = findCharacterIndexbyId(char.chaId)
-                                if (restoreIdx !== -1) {
-                                    DBState.db.characters[restoreIdx].trashTime = undefined
-                                    checkCharOrder()
-                                }
-                            }}>
-                                <Undo2Icon />
+                            <button class="flex gap-1 items-center min-h-11 hover:text-textcolor text-textcolor2" onclick={() => restoreCharacter(char.chaId)}>
+                                <Undo2Icon size={18} />{language.restoreFromTrash}
                             </button>
                             <button class="hover:text-textcolor text-textcolor2" onclick={() => {
                                 removeChar(char.chaId, char.name, 'permanent')

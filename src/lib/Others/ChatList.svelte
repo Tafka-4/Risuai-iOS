@@ -1,14 +1,12 @@
 <script>
-    import { alertConfirm, alertError } from "../../ts/alert";
+    import ChatRoomRow from './ChatRoomRow.svelte';
     import { language } from "../../lang";
     
     import { DBState } from 'src/ts/stores.svelte';
-    import { ReloadGUIPointer, selectedCharID } from "../../ts/stores.svelte";
-    import { DownloadIcon, SquarePenIcon, HardDriveUploadIcon, PlusIcon, TrashIcon, XIcon } from "@lucide/svelte";
-    import { exportChat, importChat } from "../../ts/characters";
-    import { findCharacterbyId } from "../../ts/util";
-    import TextInput from "../UI/GUI/TextInput.svelte";
-    import { changeChatTo } from "src/ts/globalApi.svelte";
+    import { selectedCharID } from "../../ts/stores.svelte";
+    import { SquarePenIcon, HardDriveUploadIcon, PlusIcon, XIcon } from "@lucide/svelte";
+    import { addChatRoom, importChat } from "../../ts/characters";
+    const chara = $derived(DBState.db.characters[$selectedCharID])
 
     let editMode = $state(false)
     /** @type {{close?: any}} */
@@ -25,67 +23,12 @@
                 </button>
             </div>
         </div>
-        {#each DBState.db.characters[$selectedCharID].chats as chat, i}
-            <button onclick={() => {
-                if(!editMode){
-                    changeChatTo(i)
-                    close()
-                }
-            }} class="flex items-center text-textcolor border-t-1 border-solid border-0 border-darkborderc p-2 cursor-pointer" class:bg-selected={i === DBState.db.characters[$selectedCharID].chatPage}>
-                {#if editMode}
-                    <TextInput bind:value={DBState.db.characters[$selectedCharID].chats[i].name} padding={false}/>
-                {:else}
-                    <span>{chat.name}</span>
-                {/if}
-                <div class="grow flex justify-end">
-                    <div class="text-textcolor2 hover:text-green-500 mr-2 cursor-pointer" role="button" tabindex="0" onclick={async (e) => {
-                        e.stopPropagation()
-                        exportChat(i)
-                    }} onkeydown={() => {
-
-                    }}>
-                        <DownloadIcon size={18}/>
-                    </div>
-                    <div class="text-textcolor2 hover:text-green-500 cursor-pointer" role="button" tabindex="0" onclick={async (e) => {
-                        e.stopPropagation()
-                        if(DBState.db.characters[$selectedCharID].chats.length === 1){
-                            alertError(language.errors.onlyOneChat)
-                            return
-                        }
-                        const d = await alertConfirm(`${language.removeConfirm}${chat.name}`)
-                        if(d){
-                            changeChatTo(0)
-                            let chats = DBState.db.characters[$selectedCharID].chats
-                            chats.splice(i, 1)
-                            DBState.db.characters[$selectedCharID].chats = chats
-                        }
-                    }} onkeydown={() => {
-                        
-                    }}>
-                        <TrashIcon size={18}/>
-                    </div>
-                </div>
-            </button>
+        {#each chara.chats as chat, index}
+            <ChatRoomRow {chara} {index} bind:editMode {close} />
         {/each}
         <div class="flex mt-2 items-center">
-            <button class="text-textcolor2 hover:text-green-500 cursor-pointer mr-1" onclick={() => {
-                const cha = DBState.db.characters[$selectedCharID]
-                const len = DBState.db.characters[$selectedCharID].chats.length
-                let chats = DBState.db.characters[$selectedCharID].chats
-                chats.unshift({
-                    message:[], note:'', name:`New Chat ${len + 1}`, localLore:[], fmIndex: -1
-                })
-                if(cha.type === 'group'){
-                    cha.characters.map((c) => {
-                        chats[len].message.push({
-                            saying: c,
-                            role: 'char',
-                            data: findCharacterbyId(c).firstMessage
-                        })
-                    })
-                }
-                DBState.db.characters[$selectedCharID].chats = chats
-                changeChatTo(len)
+            <button class="text-textcolor2 hover:text-green-500 cursor-pointer mr-1" aria-label={language.newChat} onclick={() => {
+                addChatRoom()
                 close()
             }}>
                 <PlusIcon/>

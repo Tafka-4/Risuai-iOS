@@ -5,7 +5,7 @@ import { language } from "../lang";
 import { checkNullish, findCharacterbyId, findCharacterIndexbyId, getUserName, selectMultipleFile, selectSingleFile } from "./util";
 import { v4 as uuidv4, v4 } from 'uuid';
 import { getImageType } from "./media";
-import { DBState, MobileGUIStack, OpenRealmStore, selectedCharID } from "./stores.svelte";
+import { DBState, MobileGUIStack, MobileSideBar, OpenRealmStore, selectedCharID } from "./stores.svelte";
 import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, getFileSrc, requiresFullEncoderReload } from "./globalApi.svelte";
 import { updateInlayScreen } from "./process/inlayScreen";
 import { parseMarkdownSafe } from "./parser/parser.svelte";
@@ -806,10 +806,62 @@ function dataURLtoBuffer(string:string){
     return Buffer.from(data, 'base64');
 }
 
+function blankRoom(name: string): Chat {
+    return { name, message: [], note: '', localLore: [], fmIndex: -1, id: v4() }
+}
+
+export function addChatRoom() {
+    const owner = DBState.db.characters[get(selectedCharID)]
+    const room = blankRoom(`New Chat ${owner.chats.length + 1}`)
+    if (owner.type === 'group') {
+        for (const id of owner.characters) {
+            room.message.push({ saying: id, role: 'char', data: findCharacterbyId(id).firstMessage })
+        }
+    }
+    owner.chats.unshift(room)
+    changeChatTo(0)
+}
+
+export async function removeChatRoom(chat: Chat) {
+    const owner = DBState.db.characters[get(selectedCharID)]
+    if (get(doingChat) || !owner) return
+    const position = owner.chats.indexOf(chat)
+    if (position < 0) return
+    const last = owner.chats.length === 1
+    const prompt = last ? language.deleteLastRoomConfirm : language.deleteRoomConfirm
+    if (!await alertConfirm(prompt.replace('{name}', () => chat.name || `Chat ${position + 1}`))) return
+
+    // A switch or a synced replacement must never delete a different room.
+    if (get(doingChat) || DBState.db.characters[get(selectedCharID)] !== owner) return
+    const index = owner.chats.indexOf(chat)
+    if (index < 0 || last !== (owner.chats.length === 1)) return
+    const active = owner.chatPage
+    if (last) {
+        owner.chats[0] = blankRoom('Chat 1')
+    } else {
+        owner.chats.splice(index, 1)
+    }
+    if (index === active) {
+        changeChatTo(Math.min(index, owner.chats.length - 1))
+    } else if (index < active) {
+        owner.chatPage--
+    }
+}
+
+export function restoreCharacter(id: string) {
+    const index = findCharacterIndexbyId(id)
+    if (index === -1) return
+    DBState.db.characters[index].trashTime = undefined
+    requiresFullEncoderReload.state = true
+    checkCharOrder()
+}
+
 export async function removeChar(identifier:string|number,name:string, type:'normal'|'permanent'|'permanentForce' = 'normal'){
-    const db = getDatabase()
     if(type !== 'permanentForce'){
-        const conf = await alertConfirm(language.removeConfirm + name)
+        if (get(doingChat)) return
+        const conf = await alertConfirm(type === 'normal'
+            ? language.moveCharacterToTrash.replace('{name}', () => name)
+            : language.removeConfirm + name)
         if(!conf){
             return
         }
@@ -818,7 +870,7 @@ export async function removeChar(identifier:string|number,name:string, type:'nor
             return
         }
     }
-    let chars = db.characters
+    const chars = DBState.db.characters
     // Resolve identifier to actual index at the time of deletion to avoid
     // race conditions when concurrent deletions shift the array.
     const index = typeof identifier === 'string'
@@ -827,6 +879,7 @@ export async function removeChar(identifier:string|number,name:string, type:'nor
     if (index === -1 || index >= chars.length) {
         return
     }
+    const selected = get(selectedCharID)
     if(type === 'normal'){
         chars[index].trashTime = Date.now()
     }
@@ -834,9 +887,14 @@ export async function removeChar(identifier:string|number,name:string, type:'nor
         chars.splice(index, 1)
     }
     checkCharOrder()
-    DBState.db.characters = chars
     requiresFullEncoderReload.state = true
-    selectedCharID.set(-1)
+    if (selected === index) {
+        MobileSideBar.set(0)
+        MobileGUIStack.set(1)
+        selectedCharID.set(-1)
+    } else if (type !== 'normal' && selected > index) {
+        selectedCharID.set(selected - 1)
+    }
 }
 
 export async function addCharacter(arg:{
