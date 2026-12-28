@@ -105,6 +105,17 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
     if (await checkAuth(req, res)) return writeStorage(req, res);
 });
 
+if (shared) {
+    const assets = require('./assetBatch.cjs')(savePath, shared);
+    const authenticate = async (req, res, next) => {
+        if (await checkAuth(req, res)) next();
+    };
+    app.post('/api/assets/missing', authenticatedRouteLimiter, authenticate,
+        express.json({ limit: '8kb', inflate: false }), assets.missing);
+    app.post('/api/assets/write', authenticatedRouteLimiter, authenticate,
+        express.raw({ type: 'application/octet-stream', limit: '8mb', inflate: false }), assets.write);
+}
+
 // Storage streams directly to disk. Keep the smaller in-memory parser limits for other routes.
 app.use(express.json({ limit: requestBodyLimit }));
 app.use(express.raw({ type: 'application/octet-stream', limit: requestBodyLimit }));

@@ -1,8 +1,8 @@
 import { language } from "src/lang"
 import { alertClear, alertConfirm, alertError, alertModuleSelect, alertNormal, alertStore, alertWait } from "../alert"
 import { getCurrentCharacter, getCurrentChat, getDatabase, setCurrentCharacter, type customscript, type loreBook, type triggerscript } from "../storage/database.svelte"
-import { AppendableBuffer, downloadFile, forageStorage, LocalWriter, readImage, saveAsset, saveNodeAssetChunks } from "../globalApi.svelte"
-import { nodeChunkSize } from "../storage/nodeStorage"
+import { AppendableBuffer, downloadFile, forageStorage, LocalWriter, readImage, saveAsset, saveNodeAssetBatch, saveNodeAssetChunks } from "../globalApi.svelte"
+import { nodeAssetBatchSize, nodeChunkSize } from "../storage/nodeStorage"
 import { checkPersonaBinded, selectFileByDom, sleep } from "../util"
 import { v4 } from "uuid"
 import { convertExternalLorebook } from "./lorebook.svelte"
@@ -13,7 +13,7 @@ import { DBState, HideIconStore, moduleBackgroundEmbedding, ReloadGUIPointer } f
 import {get} from "svelte/store"
 import { convertCharacterToModule, convertModuleToCharacter } from "../interchangeability"
 import { exportCharacterCard, importCharacterProcess } from "../characterCards"
-import { isNodeServer } from "../platform"
+import { isNodeServer, isSharedServer } from "../platform"
 import { maxNodeTransfers, NodeTransferError } from "../network/nodeTransfers"
 
 export interface MCPModule{
@@ -195,39 +195,54 @@ export async function readModule(source:Buffer|File, arg:{
         return source.subarray(task.offset, task.offset + task.length)
     }
 
-    const runAssetTasks = async (tasks: AsyncIterable<AssetTask> | AssetTask[]) => {
+    // Legacy exports can compress images without updating their original extension.
+    function extension(index: number, bytes: Uint8Array) {
+        const type = getImageType(bytes)
+        const original = module.assets[index][2]
+        return type === 'Unknown'
+            ? (typeof original === 'string' && original.match(/(?:^|\.)([a-z0-9]+)$/i)?.[1]) || ''
+            : type.toLowerCase()
+    }
+
+    async function saveBatch(batch: AssetTask[]) {
+        const first = batch[0]
+        // File slices belong to this import; a caller-supplied Buffer must not be mutated.
+        const inPlace = source instanceof File
+        if (streamAssets && first.length > nodeChunkSize) {
+            module.assets[first.index][1] = await saveNodeAssetChunks(first.length, async (start, end) => {
+                alertWait(`Loading... (Adding Assets ${completed} / ${totalAssets}) ${Math.floor(start * 100 / first.length)}%`)
+                const bytes = await readAssetData({ index: first.index, offset: first.offset + start, length: end - start })
+                return decodeRPack(bytes, inPlace)
+            }, bytes => extension(first.index, bytes))
+        } else if (isSharedServer) {
+            const assets = await Promise.all(batch.map(async task => {
+                const bytes = await decodeRPack(task.data ?? await readAssetData(task), inPlace)
+                return { bytes, extension: extension(task.index, bytes) }
+            }))
+            const keys = await saveNodeAssetBatch(assets)
+            batch.forEach((task, i) => module.assets[task.index][1] = keys[i])
+        } else {
+            const decoded = await decodeRPack(first.data ?? await readAssetData(first), inPlace)
+            module.assets[first.index][1] = await saveAsset(decoded, '', extension(first.index, decoded))
+        }
+    }
+
+    const runAssetTasks = async (tasks: AsyncIterable<AssetTask[]> | AssetTask[][]) => {
         const inFlight = new Set<Promise<void>>()
-        const failed: AssetTask[] = []
+        const failed: AssetTask[][] = []
         let fatal: NodeTransferError | undefined
-        const runTask = (task: AssetTask) => {
+        const runTask = (batch: AssetTask[]) => {
             const promise = (async () => {
                 try {
-                    const asset = module.assets[task.index]
-                    // Legacy exports can compress images without updating their original extension.
-                    const extension = (data: Uint8Array) => {
-                        const type = getImageType(data)
-                        return type === 'Unknown'
-                            ? (typeof asset[2] === 'string' && asset[2].match(/(?:^|\.)([a-z0-9]+)$/i)?.[1]) || ''
-                            : type.toLowerCase()
-                    }
-                    if (streamAssets && task.length > nodeChunkSize) {
-                        asset[1] = await saveNodeAssetChunks(task.length, async (start, end) => {
-                            alertWait(`Loading... (Adding Assets ${completed} / ${totalAssets}) ${Math.floor(start * 100 / task.length)}%`)
-                            const bytes = await readAssetData({ ...task, offset: task.offset + start, length: end - start })
-                            return decodeRPack(bytes)
-                        }, extension)
-                    } else {
-                        const decoded = await decodeRPack(task.data ?? await readAssetData(task))
-                        asset[1] = await saveAsset(decoded, '', extension(decoded))
-                    }
-                    completed += 1
+                    await saveBatch(batch)
+                    completed += batch.length
                 } catch (error) {
                     if (error instanceof NodeTransferError) {
                         fatal ??= error
                         return
                     }
                     // Keep only the position, or the data pins its whole read chunk until the retry
-                    failed.push({ index: task.index, offset: task.offset, length: task.length })
+                    failed.push(batch.map(({ index, offset, length }) => ({ index, offset, length })))
                 } finally {
                     alertWait(`Loading... (Adding Assets ${completed} / ${totalAssets})`)
                 }
@@ -251,7 +266,9 @@ export async function readModule(source:Buffer|File, arg:{
         return failed
     }
 
-    async function* readAssetTasks(): AsyncGenerator<AssetTask> {
+    async function* readAssetTasks(): AsyncGenerator<AssetTask[]> {
+        let batch: AssetTask[] = []
+        let batchBytes = 0
         for(let index = 0; index < totalAssets; index++){
             const asset = module.assets[index]
             if(!Array.isArray(asset) || typeof asset[0] !== 'string'){
@@ -265,19 +282,31 @@ export async function readModule(source:Buffer|File, arg:{
                 throw new Error(`Empty module asset at index ${index}`)
             }
             const offset = pos
+            if (batch.length && batchBytes + length > nodeChunkSize) {
+                yield batch
+                batch = []
+                batchBytes = 0
+            }
             if (streamAssets && length > nodeChunkSize) {
                 if (length > (source instanceof File ? source.size : source.length) - pos) {
                     throw new RangeError('Unexpected end of module data')
                 }
                 pos += length
-                yield { index, offset, length }
+                yield [{ index, offset, length }]
             } else {
-                yield { index, offset, length, data: await readData(length) }
+                batch.push({ index, offset, length, data: await readData(length) })
+                batchBytes += length
+                if (!isSharedServer || batch.length === nodeAssetBatchSize) {
+                    yield batch
+                    batch = []
+                    batchBytes = 0
+                }
             }
         }
         if(await readByte() !== 0){
             throw new Error("Invalid module terminator")
         }
+        if (batch.length) yield batch
     }
 
     try {

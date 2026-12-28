@@ -7,6 +7,7 @@ import { writable } from "svelte/store"
 
 const databaseKey = 'database/database.bin'
 export const nodeChunkSize = 8 * 1024 ** 2
+export const nodeAssetBatchSize = 48
 const maxFileSize = 2 * 1024 ** 3
 type ReadBlock = (start: number, end: number) =>
     { bytes: Uint8Array, key: string } | Promise<{ bytes: Uint8Array, key: string }>
@@ -252,6 +253,38 @@ export class NodeStorage{
         })
     }
 
+    // Probe and publish under the same revision. Limit the manifest to 48 entries
+    // so it fits through the proxy without base64-encoding the binary payload.
+    saveAssets(files: Map<string, Uint8Array>) {
+        return this.withRevision(false, async () => {
+            const condition = this.writeCondition()
+            const manifest = Array.from(files, ([key, bytes]) => [key, bytes.byteLength] as const)
+            const post = async (path: string, body: BodyInit, headers: Record<string, string>) => {
+                const { response } = await this.storageRequest('/api/assets/' + path, {
+                    method: 'POST', body, headers: { ...condition, ...headers }
+                })
+                checkRevision(response)
+                if (!response.ok) {
+                    const Failure = response.status < 500 || response.status === 507 ? NodeTransferError : Error
+                    throw new Failure(`Asset ${path}: HTTP ${response.status} ${await getStorageResponseErrorDetail(response)}`)
+                }
+                return response.json()
+            }
+            const needed = await post('missing', JSON.stringify(manifest), { 'content-type': 'application/json' })
+            if (!Array.isArray(needed) || needed.length !== manifest.length || needed.some(value => typeof value !== 'boolean')) {
+                throw new NodeTransferError('Invalid asset availability response')
+            }
+            const missing = manifest.filter((_, i) => needed[i])
+            if (!missing.length) return
+            const body = new Blob(missing.map(([key]) => files.get(key) as BlobPart))
+            const result = await post('write', body, {
+                'content-type': 'application/octet-stream',
+                'x-risu-assets': JSON.stringify(missing)
+            })
+            if (result.saved !== missing.length) throw new NodeTransferError('Incomplete asset batch')
+        })
+    }
+
     setItem(key:string, value:Uint8Array) {
         return this.withRevision(key === databaseKey, async () => {
             if (value.byteLength <= nodeChunkSize) {
@@ -273,17 +306,29 @@ export class NodeStorage{
         if (total > maxFileSize) throw new NodeTransferError(language.nodeFileTooLarge)
         const id = crypto.randomUUID()
         const condition = this.writeCondition()
+        let block = await read(0, Math.min(total, nodeChunkSize))
         for (let start = 0; start < total; start += nodeChunkSize) {
             const end = Math.min(total, start + nodeChunkSize)
-            const { bytes, key } = await read(start, end)
-            if (bytes.length !== end - start) throw new NodeTransferError('Incomplete upload block')
+            if (block.bytes.length !== end - start) throw new NodeTransferError('Incomplete upload block')
             const final = end === total
-            await this.writePart(final ? key : null, bytes, {
+            const sending = this.writePart(final ? block.key : null, block.bytes, {
                 ...condition,
                 'upload-id': id,
                 'content-range': `bytes ${start}-${end - 1}/${total}`
             }, end)
-            if (final) return key
+            if (final) {
+                await sending
+                return block.key
+            }
+            // Prepare one block ahead, never send out of order or release the
+            // revision while a failed read's preceding request is still running.
+            const [sent, next] = await Promise.allSettled([
+                sending,
+                Promise.resolve().then(() => read(end, Math.min(end + nodeChunkSize, total)))
+            ])
+            if (sent.status === 'rejected') throw sent.reason
+            if (next.status === 'rejected') throw next.reason
+            block = next.value
         }
     }
 

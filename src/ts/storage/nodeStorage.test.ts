@@ -125,6 +125,35 @@ describe('NodeStorage.setItem', () => {
         expect(apply).toHaveBeenCalledOnce()
     })
 
+    it('uploads only the missing RISUM assets and keeps the same save revision for both requests', async () => {
+        const files = new Map([
+            ['assets/one.png', Uint8Array.of(1, 2)],
+            ['assets/two.mp3', Uint8Array.of(3, 4, 5)]
+        ])
+        fetchMock.mockResolvedValueOnce(new Response('db', { headers: { etag: '"1"' } }))
+            .mockResolvedValueOnce(Response.json([false, true]))
+            .mockResolvedValueOnce(Response.json({ saved: 1 }))
+            .mockResolvedValueOnce(Response.json([false, false]))
+        await storage.getItem('database/database.bin')
+        await storage.saveAssets(files)
+        await storage.saveAssets(files)
+        const upload = fetchMock.mock.calls[2][1]
+        expect(JSON.parse(upload.headers['x-risu-assets'])).toEqual([['assets/two.mp3', 3]])
+        expect(upload.body.size).toBe(3)
+        expect(upload.headers['if-match']).toBe('"1"')
+        expect(fetchMock.mock.calls[1][1].headers['if-match']).toBe('"1"')
+        expect(fetchMock).toHaveBeenCalledTimes(4)
+    })
+
+    it('never treats an unacknowledged asset batch as a completed import', async () => {
+        const files = new Map([['assets/one.png', Uint8Array.of(1, 2)]])
+        fetchMock.mockResolvedValueOnce(Response.json([]))
+            .mockResolvedValueOnce(Response.json([true]))
+            .mockResolvedValueOnce(Response.json({ saved: 0 }))
+        await expect(storage.saveAssets(files)).rejects.toThrow('Invalid asset availability')
+        await expect(storage.saveAssets(files)).rejects.toThrow('Incomplete asset batch')
+    })
+
     it('writes a multi-part value in order and publishes the key only at the final byte', async () => {
         const bytes = new Uint8Array(nodeChunkSize + 1)
         bytes[0] = 31

@@ -138,6 +138,18 @@ export async function getFileSrc(loc: string) {
 
 let appDataDirPath = ''
 
+export async function saveNodeAssetBatch(assets: { bytes: Uint8Array, extension: string }[]) {
+    await forageStorage.Init()
+    const storage = forageStorage.realStorage as NodeStorage
+    const keys = await Promise.all(assets.map(async ({ bytes, extension }) =>
+        `assets/${await hasher(bytes)}.${extension || 'png'}`))
+    const files = new Map<string, Uint8Array>()
+    keys.forEach((key, index) => files.set(key, assets[index].bytes))
+    await storage.saveAssets(files)
+    for (const key of files.keys()) webAssetSource.invalidate(key)
+    return keys
+}
+
 // Hash decoded bytes as they are sent. The result uses the same key as saveAsset.
 export async function saveNodeAssetChunks(
     size: number,

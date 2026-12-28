@@ -45,6 +45,7 @@ module.exports = function sharedSave(directory) {
                 if (revision === empty) return res.end();
                 await pipeline(createReadStream(database), res);
             }),
+        matches: req => exclusive(() => req.headers['if-match'] === revision),
         publishAssets: (req, staged) =>
             exclusive(async () => {
                 if (req.headers['if-match'] !== revision) return false;

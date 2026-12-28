@@ -23,9 +23,9 @@ export async function encodeRPack(data) {
     }
     return result;
 }
-export async function decodeRPack(data) {
+export async function decodeRPack(data, inPlace = false) {
     await initRPack();
-    let result = new Uint8Array(data.length);
+    const result = inPlace ? data : new Uint8Array(data.length);
     for (let i = 0; i < data.length; i++) {
         result[i] = decodeMap[data[i]];
     }
