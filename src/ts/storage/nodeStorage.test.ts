@@ -82,6 +82,49 @@ describe('NodeStorage.setItem', () => {
         expect(Number(retry[1].headers['risu-auth']) - Number(first[1].headers['risu-auth'])).toBeGreaterThanOrEqual(1000)
     })
 
+    it('keeps a Realm upload on one revision and starts later files on the acknowledged autosave', async () => {
+        const db = 'database/database.bin'
+        const encode = (name: string) => Buffer.from(name).toString('hex')
+        let revision = '"initial"'
+        const published: string[] = []
+        fetchMock.mockImplementation(async (url, { headers }) => {
+            if (url === '/api/read') return new Response('snapshot', { headers: { etag: revision } })
+            if (headers['if-match'] !== revision) return new Response(null, { status: 412 })
+            const key = headers['file-path']
+            if (!key) return Response.json({ received: nodeChunkSize }, { status: 202 })
+            published.push(key)
+            if (key === encode(db)) revision = '"saved"'
+            return Response.json({ success: true }, { headers: { etag: revision } })
+        })
+        await storage.getItem(db)
+        const upload = storage.setItem('assets/portrait', new Uint8Array(nodeChunkSize + 1))
+        const save = storage.setItem(db, new Uint8Array([2]))
+        const file = storage.setItem('assets/expression', new Uint8Array([3]))
+        const removal = storage.removeItem('database/dbbackup-1.bin')
+        await Promise.all([upload, save, file, removal])
+        expect(published).toEqual(['assets/portrait', db, 'assets/expression', 'database/dbbackup-1.bin'].map(encode))
+    })
+
+    it('does not apply a remote save while a streaming asset is still being prepared', async () => {
+        const db = 'database/database.bin'
+        fetchMock.mockResolvedValueOnce(new Response('save', { headers: { etag: '"1"' } }))
+        await storage.getItem(db)
+        const apply = vi.fn().mockResolvedValue(true)
+        fetchMock.mockImplementation(async (url) => url === '/api/read'
+            ? new Response('other device', { headers: { etag: '"2"' } })
+            : new Response(null, { status: 412 }))
+        const upload = storage.uploadChunks(1, async () => {
+            await Promise.resolve()
+            await storage.refreshDatabase(apply)
+            return { key: 'assets/sprite', bytes: new Uint8Array([1]) }
+        })
+        await expect(upload).rejects.toThrow('Conflict')
+        expect(apply).not.toHaveBeenCalled()
+        expect(fetchMock.mock.calls.at(-1)[1].headers['if-match']).toBe('"1"')
+        await storage.refreshDatabase(apply)
+        expect(apply).toHaveBeenCalledOnce()
+    })
+
     it('writes a multi-part value in order and publishes the key only at the final byte', async () => {
         const bytes = new Uint8Array(nodeChunkSize + 1)
         bytes[0] = 31

@@ -8,6 +8,8 @@ import { writable } from "svelte/store"
 const databaseKey = 'database/database.bin'
 export const nodeChunkSize = 8 * 1024 ** 2
 const maxFileSize = 2 * 1024 ** 3
+type ReadBlock = (start: number, end: number) =>
+    { bytes: Uint8Array, key: string } | Promise<{ bytes: Uint8Array, key: string }>
 export const sharedSaveStatus = writable<'online' | 'offline' | 'conflict'>('online')
 
 function checkRevision(response: Response) {
@@ -105,6 +107,25 @@ export class NodeStorage{
 
     authChecked = false
     private revision: string | null = null
+    private pendingWrites = new Set<Promise<unknown>>()
+    private databaseWrite?: Promise<unknown>
+
+    // Files can transfer in parallel, but their If-Match must stay valid through
+    // the last chunk. Drain prior writes before changing the revision, and let
+    // later files capture the acknowledged revision only after that save.
+    private async withRevision<T>(database: boolean, write: () => Promise<T>): Promise<T> {
+        if (!isSharedServer) return write()
+        const barrier = database && this.pendingWrites.size ? Promise.allSettled(this.pendingWrites) : this.databaseWrite
+        const pending = barrier ? barrier.then(write) : write()
+        this.pendingWrites.add(pending)
+        if (database) this.databaseWrite = pending
+        try {
+            return await pending
+        } finally {
+            this.pendingWrites.delete(pending)
+            if (this.databaseWrite === pending) this.databaseWrite = undefined
+        }
+    }
 
     private writeCondition() {
         return this.revision ? { 'if-match': this.revision } : {}
@@ -113,13 +134,13 @@ export class NodeStorage{
     // The caller commits a revision only after decoding and applying its snapshot.
     async refreshDatabase(apply: (bytes: Uint8Array, stillCurrent: () => boolean) => Promise<boolean>) {
         const revision = this.revision
-        if (!revision) return
+        if (!revision || this.pendingWrites.size) return
         const { response, data } = await this.read(databaseKey, revision)
         if (response.status === 304) return
         if (!response.ok) throw new Error(`Database refresh: HTTP ${response.status}`)
         const bytes = new Uint8Array(data)
         if (!bytes.length) throw new Error('Shared database is missing')
-        const stillCurrent = () => this.revision === revision
+        const stillCurrent = () => this.revision === revision && !this.pendingWrites.size
         if (stillCurrent() && await apply(bytes, stillCurrent)) {
             this.revision = response.headers.get('etag')
         }
@@ -215,20 +236,40 @@ export class NodeStorage{
         return send()
     }
 
-    async setItem(key:string, value:Uint8Array) {
-        if (value.byteLength <= nodeChunkSize) {
-            await this.writePart(key, value, this.writeCondition())
-            return
-        }
-        await this.uploadChunks(value.byteLength, (start, end) => ({
-            bytes: value.subarray(start, end),
-            key
-        }))
+    importRealm(id: string): Promise<{ cardData: string, moduleData?: string, assets: Record<string, string> } | null> {
+        return this.withRevision(false, async () => {
+            const { response } = await this.storageRequest('/api/realm/import', {
+                method: 'POST',
+                headers: { ...this.writeCondition(), 'content-type': 'application/json' },
+                body: JSON.stringify({ id })
+            })
+            checkRevision(response)
+            if (response.status === 204) return null
+            if (!response.ok) {
+                throw new NodeTransferError(`Realm: HTTP ${response.status} ${await getStorageResponseErrorDetail(response)}`)
+            }
+            return response.json()
+        })
+    }
+
+    setItem(key:string, value:Uint8Array) {
+        return this.withRevision(key === databaseKey, async () => {
+            if (value.byteLength <= nodeChunkSize) {
+                return this.writePart(key, value, this.writeCondition())
+            }
+            await this.writeChunks(value.byteLength, (start, end) => ({
+                bytes: value.subarray(start, end),
+                key
+            }))
+        })
     }
 
     // A streamed RISUM asset's content-addressed key is known only after the last block.
-    async uploadChunks(total: number, read: (start: number, end: number) =>
-        { bytes: Uint8Array, key: string } | Promise<{ bytes: Uint8Array, key: string }>) {
+    uploadChunks(total: number, read: ReadBlock) {
+        return this.withRevision(false, () => this.writeChunks(total, read))
+    }
+
+    private async writeChunks(total: number, read: ReadBlock) {
         if (total > maxFileSize) throw new NodeTransferError(language.nodeFileTooLarge)
         const id = crypto.randomUUID()
         const condition = this.writeCondition()
@@ -318,7 +359,11 @@ export class NodeStorage{
         }
         return data.content
     }
-    async removeItem(key:string|string[]){
+    removeItem(key:string|string[]){
+        return this.withRevision(false, () => this.removeFiles(key))
+    }
+
+    private async removeFiles(key:string|string[]){
         const keys = Array.isArray(key) ? key : [key]
         if(keys.length === 0){
             return

@@ -110,6 +110,13 @@ app.use(express.json({ limit: requestBodyLimit }));
 app.use(express.raw({ type: 'application/octet-stream', limit: requestBodyLimit }));
 app.use(express.text({ limit: requestBodyLimit }));
 
+if (shared) {
+    const importRealm = require('./realmImport.cjs')(savePath, shared);
+    app.post('/api/realm/import', authenticatedRouteLimiter, async (req, res) => {
+        if (await checkAuth(req, res)) return importRealm(req, res);
+    });
+}
+
 function isHex(str) {
     return hexRegex.test(str.toUpperCase().trim());
 }

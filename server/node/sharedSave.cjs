@@ -45,6 +45,15 @@ module.exports = function sharedSave(directory) {
                 if (revision === empty) return res.end();
                 await pipeline(createReadStream(database), res);
             }),
+        publishAssets: (req, staged) =>
+            exclusive(async () => {
+                if (req.headers['if-match'] !== revision) return false;
+                for (const [asset, temp] of staged) {
+                    await fs.rename(temp, path.join(directory, key(asset)));
+                    staged.delete(asset);
+                }
+                return true;
+            }),
         async commit(req, res, name, temp) {
             const main = name === databaseKey;
             const next = main ? await revisionOf(temp) : null;

@@ -20,6 +20,7 @@ import { exportModuleLegacy, readModule, type RisuModule } from "./process/modul
 import { readFile } from "@tauri-apps/plugin-fs"
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { AccountStorage } from "./storage/accountStorage"
+import type { NodeStorage } from "./storage/nodeStorage"
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
 import { normalizeOnboarding } from "./onboarding"
 
@@ -67,8 +68,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             return db.characters.length - 1 as any
         }
         if((da.char_name || da.name) && (da.char_persona || da.description) && (da.char_greeting || da.first_mes)){
-            DBState.db.characters.push(convertOffSpecCards(da))
-            alertNormal(language.importedCharacter)
+            addImportedCharacter(convertOffSpecCards(da))
             return
         }
         else{
@@ -76,9 +76,6 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             return
         }
     }
-    let db = getDatabase()
-    db.statics.imports += 1
-
     if(f.name.endsWith('charx') || f.name.endsWith('jpg') || f.name.endsWith('jpeg')){
         console.log('reading charx')
         alertStore.set({
@@ -139,30 +136,8 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             importer.hashSignal = signal
         }
         await importer.parse(f.data)
-        const cardData = importer.cardData
-        if(!cardData){
-            alertError(language.errors.noData)
-            return
-        }
-        const card:CharacterCardV3 = JSON.parse(cardData)
-        if(card.spec !== 'chara_card_v3'){
-            alertError(language.errors.noData)
-            return
-        }
-        let lorebook:loreBook[] = null
-        if(importer.moduleData){
-            // Asked once from the card after assets are saved; asking here gets hidden by the asset progress alert
-            const md = await readModule(Buffer.from(importer.moduleData), {confirmLowLevelAccess: false})
-            card.data.extensions ??= {}
-            card.data.extensions.risuai ??= {}
-            card.data.extensions.risuai.triggerscript = md.trigger ?? []
-            card.data.extensions.risuai.customScripts = md.regex ?? []
-            if(md.lorebook){
-                lorebook = md.lorebook
-            }
-        }
         await importer.done()
-        let v = await importCharacterCardSpec(card, undefined, 'normal', importer.assets, lorebook, f.returnCharacter)
+        const v = await importCharXCard(importer.cardData, importer.assets, importer.moduleData, f.returnCharacter)
         if(f.returnCharacter){
             return v as any
         }
@@ -260,7 +235,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
 
             readedPngChunks++
 
-            if(!isSharedServer && db.account?.useSync && f.lightningRealmImport){
+            if(!isSharedServer && DBState.db.account?.useSync && f.lightningRealmImport){
                 const id = await hasher(assetData)
                 const xid = 'assets/' + id + '.png'
                 queueFetchKey.push(assetIndex)
@@ -383,8 +358,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     if(parsed.spec !== 'chara_card_v2' && parsed.spec !== 'chara_card_v3'){
         const charaData:OldTavernChar = JSON.parse(Buffer.from(readedChara, 'base64').toString('utf-8'))
         const imgp = await saveAsset(img)
-        DBState.db.characters.push(convertOffSpecCards(charaData, imgp))
-        alertNormal(language.importedCharacter)
+        addImportedCharacter(convertOffSpecCards(charaData, imgp))
         return DBState.db.characters.length - 1
     }
     await importCharacterCardSpec(parsed, img, "normal", assets)
@@ -781,7 +755,6 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
 
     const data = card.data
     let im = img ? await saveAsset(img) : undefined
-    let db = DBState.db
 
     const risuext = safeStructuredClone(data.extensions.risuai)
     let emotions:[string, string][] = []
@@ -1085,10 +1058,35 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
         return char as any
     }
 
-    db.characters.push(char)
-    alertNormal(language.importedCharacter)
+    addImportedCharacter(char)
     return true as any
+}
 
+async function importCharXCard<T extends boolean>(cardData: string | undefined, assets: Record<string, string>, moduleData: Uint8Array | undefined, returnCharacter: T) {
+    const card: CharacterCardV3 = cardData && JSON.parse(cardData)
+    if (card?.spec !== 'chara_card_v3') {
+        alertError(language.errors.noData)
+        return false
+    }
+    let lorebook: loreBook[] = null
+    if (moduleData) {
+        // Permission is requested once, by the card importer, after the asset progress UI closes.
+        const md = await readModule(Buffer.from(moduleData.buffer, moduleData.byteOffset, moduleData.byteLength), { confirmLowLevelAccess: false })
+        card.data.extensions ??= {}
+        card.data.extensions.risuai ??= {}
+        card.data.extensions.risuai.triggerscript = md.trigger ?? []
+        card.data.extensions.risuai.customScripts = md.regex ?? []
+        lorebook = md.lorebook ?? null
+    }
+    return importCharacterCardSpec(card, undefined, 'normal', assets, lorebook, returnCharacter)
+}
+
+function addImportedCharacter(char: character) {
+    // Updating the counter schedules an autosave. Do it only with a complete card.
+    const db = getDatabase()
+    db.characters.push(char)
+    db.statics.imports += 1
+    alertNormal(language.importedCharacter)
 }
 
 function convertCharbook(arg:{
@@ -1881,32 +1879,37 @@ export async function downloadRisuHub(id:string, arg:{
                 msg: "Downloading..."
             })
         }
-        const res = await fetch("https://realm.risuai.net/api/v1/download/dynamic/" + encodeURIComponent(id) + '?cors=true', {
-            referrerPolicy: 'no-referrer',
-            headers: {
-                "x-risu-api-version": "4"
-            }
-        })
-        if(res.status !== 200){
-            alertError(await res.text())
-            return
-        }
-
-        const mediaType = res.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
         const db = getDatabase()
         const previousCount = db.characters.length
-        if(mediaType === 'image/png' || mediaType === 'application/zip' || mediaType === 'application/charx'){
-            await importCharacterProcess({
-                name: mediaType === 'image/png' ? 'realm.png' : 'realm.charx',
-                data: res.body,
-                lightningRealmImport: db.lightningRealmImport,
-            })
+        const imported = isSharedServer
+            ? await (forageStorage.realStorage as NodeStorage).importRealm(id)
+            : null
+        if (imported) {
+            const moduleData = imported.moduleData ? Buffer.from(imported.moduleData, 'base64') : undefined
+            await importCharXCard(imported.cardData, imported.assets, moduleData, false)
         } else {
-            const result = await res.json()
-            const data: CharacterCardV3 = result.card
-            data.data.extensions ??= {}
-            data.data.extensions.risuRealmImportId = id
-            await importCharacterCardSpec(data, await getHubResources(result.img), 'hub')
+            const res = await fetch("https://realm.risuai.net/api/v1/download/dynamic/" + encodeURIComponent(id) + '?cors=true', {
+                referrerPolicy: 'no-referrer',
+                headers: { "x-risu-api-version": "4" }
+            })
+            if(res.status !== 200){
+                alertError(await res.text())
+                return
+            }
+            const mediaType = res.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+            if(mediaType === 'image/png' || mediaType === 'application/zip' || mediaType === 'application/charx'){
+                await importCharacterProcess({
+                    name: mediaType === 'image/png' ? 'realm.png' : 'realm.charx',
+                    data: res.body,
+                    lightningRealmImport: db.lightningRealmImport,
+                })
+            } else {
+                const result = await res.json()
+                const data: CharacterCardV3 = result.card
+                data.data.extensions ??= {}
+                data.data.extensions.risuRealmImportId = id
+                await importCharacterCardSpec(data, await getHubResources(result.img), 'hub')
+            }
         }
         const count = getDatabase().characters.length
         if(count <= previousCount) return
@@ -1916,9 +1919,8 @@ export async function downloadRisuHub(id:string, arg:{
             alertStore.set({ type: 'none', msg: '' })
         }
     } catch (error) {
-        console.error(error)
-        console.log(error.stack)
-        alertError("Error while importing")
+        const cause = error instanceof AggregateError ? error.errors[0] : error
+        alertError(cause instanceof Error ? cause : String(cause))
     }
 }
 
