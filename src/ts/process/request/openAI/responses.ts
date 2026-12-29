@@ -10,6 +10,7 @@ import { extractJSON, getOpenAIJSONSchema } from "../../templates/jsonSchema"
 import { callTool, decodeToolCall, encodeToolCall } from "../../mcp/mcp"
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from '../request'
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters, isReasoningCapabilityParameter } from '../shared'
+import { parseTokenUsage } from '../usage'
 
 import type { OpenAIChatExtra, ResponseFunctionCallItem, ResponseInputItem, ResponseItem, ResponseOutputItem } from './types'
 import { getLocalNetworkRequestOptions, type LocalNetworkRequestOptions } from './shared'
@@ -584,7 +585,8 @@ async function requestHTTPResponsesAPI(requestURL:string, body:any, headers:Reco
         return { type: 'fail', result: incomplete || JSON.stringify(data) }
     }
 
-    return { type: 'success', result }
+    const usage = parseTokenUsage(data?.usage)
+    return { type: 'success', result, ...(usage ? { usage } : {}) }
 }
 
 function getResponsesTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Array, StreamResponseChunk>{
@@ -594,6 +596,7 @@ function getResponsesTranStream(arg:RequestDataArgumentExtended):TransformStream
     let text = ''
     let reasoning = ''
     let error = ''
+    let usageJson = ''
     const calls:Record<string, ResponseFunctionCallItem> = {}
 
     const appendReasoning = (incoming?:string) => {
@@ -620,6 +623,9 @@ function getResponsesTranStream(arg:RequestDataArgumentExtended):TransformStream
         const chunk:Record<string,string> = { "0": error || result }
         if(Object.keys(calls).length > 0){
             chunk["__tool_calls"] = JSON.stringify(calls)
+        }
+        if(usageJson){
+            chunk["__usage"] = usageJson
         }
         controller.enqueue(chunk)
     }
@@ -661,6 +667,9 @@ function getResponsesTranStream(arg:RequestDataArgumentExtended):TransformStream
             error = JSON.stringify(event.error ?? event)
         }
         else if(type === 'response.completed'){
+            if(event.response?.usage){
+                usageJson = JSON.stringify(event.response.usage)
+            }
             const finalText = extractResponsesText(event.response, arg)
             if(finalText){
                 text = finalText
@@ -741,7 +750,11 @@ function wrapResponsesToolStream(stream:ReadableStream<StreamResponseChunk>, bod
                 const { done, value } = await reader.read()
                 if(!done){
                     lastValue = value
-                    controller.enqueue({ "0": (prefix ? prefix + '\n\n' : '') + (value?.["0"] ?? '') })
+                    const chunk:StreamResponseChunk = { "0": (prefix ? prefix + '\n\n' : '') + (value?.["0"] ?? '') }
+                    if(value?.["__usage"]){
+                        chunk["__usage"] = value["__usage"]
+                    }
+                    controller.enqueue(chunk)
                     continue
                 }
 

@@ -343,6 +343,35 @@ describe('OpenAI chat completions stream parser', () => {
             '1': 'BD',
         })
     })
+
+    it('preserves usage from finish chunks and usage-only chunks alongside reasoning', async () => {
+        const stream = __testOpenAIRequestsAPI.getTranStream(baseArg({
+            modelInfo: {
+                ...baseArg().modelInfo,
+                flags: [],
+            },
+        }))
+        const chunksPromise = collectStream(stream.readable)
+        const writer = stream.writable.getWriter()
+        const encoder = new TextEncoder()
+
+        await writer.write(encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"Plan"},"index":0}]}\n\n'))
+        await writer.write(encoder.encode('data: {"choices":[{"delta":{"content":"Reply"},"index":0,"finish_reason":"stop"}]}\n\n'))
+        await writer.write(encoder.encode('data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":190,"total_tokens":220,"prompt_tokens_details":{"cached_tokens":12},"completion_tokens_details":{"reasoning_tokens":165}}}\n\n'))
+        await writer.write(encoder.encode('data: [DONE]\n\n'))
+        await writer.close()
+
+        const chunks = await chunksPromise
+        expect(chunks.at(-1)?.['0']).toBe('<Thoughts>\nPlan\n</Thoughts>\nReply')
+        expect(chunks.at(-1)?.['__finish_reason']).toBe('stop')
+        expect(JSON.parse(chunks.at(-1)?.['__usage'] ?? '{}')).toEqual({
+            prompt_tokens: 30,
+            completion_tokens: 190,
+            total_tokens: 220,
+            prompt_tokens_details: { cached_tokens: 12 },
+            completion_tokens_details: { reasoning_tokens: 165 },
+        })
+    })
 })
 
 describe('OpenAI Responses API helpers', () => {
@@ -587,6 +616,85 @@ describe('OpenAI Responses API helpers', () => {
         expect(result.type).toBe('success')
         const preview = JSON.parse(result.result as string)
         expect(preview.body.reasoning_effort).toBeUndefined()
+    })
+
+    it('requests stream_options.include_usage on streaming chat completions and forwards __usage', async () => {
+        vi.mocked(fetchNative).mockResolvedValueOnce({
+            status: 200,
+            headers: { get: () => 'text/event-stream' },
+            body: sseStream([
+                'data: {"choices":[{"delta":{"reasoning_content":"Think"},"index":0}]}\n\n',
+                'data: {"choices":[{"delta":{"content":"Hi"},"index":0,"finish_reason":"stop"}]}\n\n',
+                'data: {"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":18,"total_tokens":60,"completion_tokens_details":{"reasoning_tokens":10}}}\n\n',
+                'data: [DONE]\n\n',
+            ]),
+        } as any)
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'reverse_proxy',
+            customURL: 'https://proxy.example/v1/chat/completions',
+            useStreaming: true,
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'reverse_proxy',
+                format: LLMFormat.OpenAICompatible,
+                flags: [],
+            },
+        }))
+
+        expect(result.type).toBe('streaming')
+        const sentBody = JSON.parse(vi.mocked(fetchNative).mock.calls[0][1].body as string)
+        expect(sentBody.stream_options).toEqual({ include_usage: true })
+
+        const chunks = await collectStream(result.result as ReadableStream<Record<string, string>>)
+        expect(JSON.parse(chunks.at(-1)?.['__usage'] ?? '{}')).toMatchObject({
+            prompt_tokens: 42,
+            completion_tokens: 18,
+            total_tokens: 60,
+        })
+    })
+
+    it('returns normalized usage from non-streaming OpenAI chat completions', async () => {
+        mocks.globalFetch.mockResolvedValueOnce({
+            ok: true,
+            data: {
+                choices: [{
+                    message: { role: 'assistant', content: 'Hello!' },
+                    finish_reason: 'stop',
+                }],
+                usage: {
+                    prompt_tokens: 30,
+                    completion_tokens: 190,
+                    total_tokens: 220,
+                    prompt_tokens_details: { cached_tokens: 10 },
+                    completion_tokens_details: { reasoning_tokens: 165 },
+                },
+            },
+        })
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'reverse_proxy',
+            customURL: 'https://proxy.example/v1/chat/completions',
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'reverse_proxy',
+                format: LLMFormat.OpenAICompatible,
+                flags: [],
+            },
+        }))
+
+        expect(result).toEqual({
+            type: 'success',
+            result: 'Hello!',
+            finishReason: 'stop',
+            usage: {
+                promptTokens: 30,
+                completionTokens: 190,
+                totalTokens: 220,
+                cachedTokens: 10,
+                reasoningTokens: 165,
+            },
+        })
     })
 
     it('lets reverse proxy additional params override Responses reasoning summaries', async () => {

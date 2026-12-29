@@ -15,6 +15,7 @@ import { supportsInlayImage } from "../../files/inlays"
 import { callTool, decodeToolCall, encodeToolCall } from "../../mcp/mcp"
 import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseChunk } from '../request'
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from '../shared'
+import { parseTokenUsage } from '../usage'
 
 import type { Contents, OpenAIChatExtra, OpenAIChatFull, ToolCall } from './types'
 import { applyGPT56ChatCachePoints, getGPT56PromptCacheKey } from './promptCache'
@@ -605,6 +606,9 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
 
     if(arg.useStreaming){
         body.stream = true
+        if(body.stream_options === undefined){
+            body.stream_options = { include_usage: true }
+        }
         let urlHost = new URL(replacerURL).host
         if(urlHost.includes("localhost") || urlHost.includes("172.0.0.1") || urlHost.includes("0.0.0.0")){
             if(!isTauri && !isNodeServer){
@@ -867,6 +871,8 @@ export async function requestHTTPOpenAI(
                 return resRec
             }
                     
+            const usage = parseTokenUsage(dat.usage)
+
             if(arg.multiGen && dat.choices){
                 if(arg.extractJson && (db.jsonSchemaEnabled || arg.schema)){
                     
@@ -877,14 +883,16 @@ export async function requestHTTPOpenAI(
                     
                     return {
                         type: 'multiline',
-                        result: c
+                        result: c,
+                        ...(usage ? { usage } : {})
                     }
                 }
                 return {
                     type: 'multiline',
                     result: dat.choices.map((v) => {
                         return ["char", v.message.content ?? '']
-                    })
+                    }),
+                    ...(usage ? { usage } : {})
                 }
             }            
                     
@@ -893,7 +901,8 @@ export async function requestHTTPOpenAI(
             return {
                 type: 'success',
                 result: result,
-                finishReason: dat.choices?.[0]?.finish_reason
+                finishReason: dat.choices?.[0]?.finish_reason,
+                ...(usage ? { usage } : {})
             }
             
         } catch (error) {                    
@@ -1035,6 +1044,10 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
         if(arg.extractJson && (db.jsonSchemaEnabled || arg.schema)){
             let JSONreaded:{[key:string]:string} = {}
             for(const key in current){
+                if(key.startsWith('__')){
+                    JSONreaded[key] = current[key]
+                    continue
+                }
                 const extracted = extractJSON(current[key], arg.extractJson)
                 JSONreaded[key] = extracted
             }
@@ -1051,6 +1064,9 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
             if(current["__finish_reason"]){
                 chunk["__finish_reason"] = current["__finish_reason"]
             }
+            if(current["__usage"]){
+                chunk["__usage"] = current["__usage"]
+            }
             control.enqueue(chunk)
         }
         else{
@@ -1065,7 +1081,11 @@ function getTranStream(arg:RequestDataArgumentExtended):TransformStream<Uint8Arr
         }
 
         try {
-            const choices = JSON.parse(rawChunk).choices
+            const parsed = JSON.parse(rawChunk)
+            if(parsed?.usage){
+                readed["__usage"] = JSON.stringify(parsed.usage)
+            }
+            const choices = Array.isArray(parsed?.choices) ? parsed.choices : []
             for(const choice of choices){
                 const chunk = choice.delta?.content ?? choice.text
                 if(chunk){
@@ -1359,6 +1379,9 @@ function wrapToolStream(
                 const chunk:StreamResponseChunk = {"0": (prefix ? prefix + '\n\n' : '') + content}
                 if(value?.['__finish_reason']){
                     chunk['__finish_reason'] = value['__finish_reason']
+                }
+                if(value?.['__usage']){
+                    chunk['__usage'] = value['__usage']
                 }
                 controller.enqueue(chunk)
             }

@@ -33,6 +33,7 @@
     import PartialEditController from './PartialEditController.svelte';
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { placeMessageActions, type MessageActionId } from "../../ts/messageActions"
+    import { formatCompactTokenUsage } from "../../ts/process/request/usage"
 
     const HOTKEY_ACTIONS:MessageActionId[] = ['translate', 'edit', 'copy', 'remove']
 
@@ -503,9 +504,11 @@
                 </span>
             </div>
         {/if}
-        {#if messageGenerationInfo && (DBState.db.requestInfoInsideChat || aiLawApplies())}
+        {@const showRequestInfo = DBState.db.requestInfoInsideChat || aiLawApplies()}
+        {@const compactUsage = (DBState.db.showTokenUsage ?? true) ? formatCompactTokenUsage(messageGenerationInfo, { isStreaming }) : ''}
+        {#if messageGenerationInfo && (showRequestInfo || compactUsage)}
             <button class="text-sm p-1 text-textcolor2 border-darkborderc float-end mr-2 my-1
-                    hover:ring-darkbutton hover:ring-3 rounded-md hover:text-textcolor transition-all flex justify-center items-center" 
+                    hover:ring-darkbutton hover:ring-3 rounded-md hover:text-textcolor transition-all flex flex-wrap justify-end items-center gap-x-1.5" 
                     onclick={() => {
                         const currentGenerationInfo = idx >= 0 ? 
                             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[idx].generationInfo :
@@ -517,10 +520,19 @@
                         })
                     }}
             >
-                <BotIcon size={20} />
-                <span class="ml-1">
-                    {capitalize(getModelInfo(messageGenerationInfo.model).shortName)}
-                </span>
+                {#if showRequestInfo}
+                    <span class="inline-flex items-center">
+                        <BotIcon size={18} />
+                        <span class="ml-1">
+                            {capitalize(getModelInfo(messageGenerationInfo.model).shortName)}
+                        </span>
+                    </span>
+                {/if}
+                {#if compactUsage}
+                    <span class="text-xs opacity-80 tabular-nums">
+                        {compactUsage}
+                    </span>
+                {/if}
             </button>
         {/if}
         {#if DBState.db.translatorType === 'llm' && translated}

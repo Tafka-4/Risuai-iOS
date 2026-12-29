@@ -4,7 +4,7 @@ import { fetchNative, globalFetch } from "../../globalApi.svelte";
 import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/modellist";
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
 import { pluginProcess, pluginV2, type PluginV2ProviderResult } from "../../plugins/plugins.svelte";
-import { getCurrentCharacter, getCurrentChat, getDatabase, type character } from "../../storage/database.svelte";
+import { getCurrentCharacter, getCurrentChat, getDatabase, type character, type MessageTokenUsage } from "../../storage/database.svelte";
 import { tokenizeNum } from "../../tokenizer";
 import { sleep } from "../../util";
 import type { OpenAIChat } from "../index.svelte";
@@ -76,6 +76,7 @@ export type requestDataResponse = {
     failByServerError?: boolean
     model?: string
     finishReason?: string
+    usage?: MessageTokenUsage
 }|{
     type: "streaming",
     result: ReadableStream<StreamResponseChunk>,
@@ -90,6 +91,7 @@ export type requestDataResponse = {
         emotion?: string
     }
     model?: string
+    usage?: MessageTokenUsage
 }
 
 export interface StreamResponseChunk{[key:string]:string}

@@ -710,6 +710,7 @@ export function setDatabase(data:Database){
         reference_base64image: ''
     }
     data.autoScrollToNewMessage ??= true
+    data.showTokenUsage ??= true
     data.alwaysScrollToNewMessage ??= false
     data.newMessageButtonStyle ??= 'bottom-center'
     data.chatLoadInitialPages = normalizeChatLoadPages(data.chatLoadInitialPages, DEFAULT_CHAT_LOAD_INITIAL_PAGES)
@@ -1067,6 +1068,7 @@ export interface Database{
     enabledModules: string[]
     sideMenuRerollButton?:boolean
     requestInfoInsideChat?:boolean
+    showTokenUsage?:boolean
     additionalParams:[string, string][]
     applyAdditionalParamsToAll:boolean
     heightMode:string
@@ -1957,6 +1959,14 @@ export interface Message{
     isComment?:boolean
 }
 
+export interface MessageTokenUsage{
+    promptTokens?: number
+    completionTokens?: number
+    totalTokens?: number
+    cachedTokens?: number
+    reasoningTokens?: number
+}
+
 export interface MessageGenerationInfo{
     model?: string
     generationId?: string
@@ -1964,6 +1974,7 @@ export interface MessageGenerationInfo{
     outputTokens?: number
     maxContext?: number
     tokenBreakdown?: PromptTokenBreakdown
+    tokenUsage?: MessageTokenUsage
     stopReason?: string
     truncated?: boolean
     stageTiming?: {

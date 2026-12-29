@@ -443,21 +443,26 @@
                     }}>✖</button>
                 </div>
                 {#if generationInfoMenuIndex === 0}
+                    {@const genInfo = $alertGenerationInfoStore.genInfo}
+                    {@const tokenUsage = genInfo.tokenUsage}
+                    {@const maxCtx = genInfo.maxContext || 1}
+                    {@const inputPct = Math.min(100, Math.max(0, ((genInfo.inputTokens ?? 0) / maxCtx) * 100))}
+                    {@const usedPct = Math.min(100, Math.max(inputPct, (((genInfo.outputTokens ?? 0) + (genInfo.inputTokens ?? 0)) / maxCtx) * 100))}
                     <div class="mt-4 flex justify-center w-full">
                         <div class="w-32 h-32 border-darkborderc border-4 rounded-lg" style:background={
                             `linear-gradient(0deg,
                             rgb(59,130,246) 0%,
-                            rgb(59,130,246) ${($alertGenerationInfoStore.genInfo.inputTokens / $alertGenerationInfoStore.genInfo.maxContext) * 100}%,
-                            rgb(34 197 94) ${($alertGenerationInfoStore.genInfo.inputTokens / $alertGenerationInfoStore.genInfo.maxContext) * 100}%,
-                            rgb(34 197 94) ${(($alertGenerationInfoStore.genInfo.outputTokens + $alertGenerationInfoStore.genInfo.inputTokens) / $alertGenerationInfoStore.genInfo.maxContext) * 100}%,
-                            rgb(156 163 175) ${(($alertGenerationInfoStore.genInfo.outputTokens + $alertGenerationInfoStore.genInfo.inputTokens) / $alertGenerationInfoStore.genInfo.maxContext) * 100}%,
+                            rgb(59,130,246) ${inputPct}%,
+                            rgb(34 197 94) ${inputPct}%,
+                            rgb(34 197 94) ${usedPct}%,
+                            rgb(156 163 175) ${usedPct}%,
                             rgb(156 163 175) 100%)`
                         }>
 
                         </div>
                     </div>
-                    <div class="grid grid-cols-2 gap-y-2 gap-x-4 mt-4">
-                        {#if $alertGenerationInfoStore.genInfo.tokenBreakdown}
+                    <div class="grid grid-cols-2 gap-y-2 gap-x-4 mt-4 tabular-nums">
+                        {#if genInfo.tokenBreakdown}
                             <button class="text-blue-500 flex items-center gap-1 text-left" aria-expanded={tokenBreakdownOpen} onclick={() => {tokenBreakdownOpen = !tokenBreakdownOpen}}>
                                 {language.inputTokens}
                                 <ChevronRightIcon size={16} class={"shrink-0 text-textcolor2 transition-transform " + (tokenBreakdownOpen ? "rotate-90" : "")} />
@@ -465,21 +470,36 @@
                         {:else}
                             <span class="text-blue-500">{language.inputTokens}</span>
                         {/if}
-                        <span class="text-blue-500 justify-self-end">{$alertGenerationInfoStore.genInfo.inputTokens ?? '?'} {language.tokens}</span>
-                        {#if tokenBreakdownOpen && $alertGenerationInfoStore.genInfo.tokenBreakdown}
+                        <span class="text-blue-500 justify-self-end">{genInfo.inputTokens?.toLocaleString() ?? '?'} {language.tokens}</span>
+                        {#if tokenBreakdownOpen && genInfo.tokenBreakdown}
                             {#each tokenBreakdownSources as source}
-                                {#if $alertGenerationInfoStore.genInfo.tokenBreakdown[source]}
+                                {#if genInfo.tokenBreakdown[source]}
                                     <span class="pl-4 text-sm text-textcolor2">{getTokenSourceLabel(source)}</span>
-                                    <span class="text-sm text-textcolor2 justify-self-end">{$alertGenerationInfoStore.genInfo.tokenBreakdown[source]} {language.tokens}</span>
+                                    <span class="text-sm text-textcolor2 justify-self-end">{genInfo.tokenBreakdown[source].toLocaleString()} {language.tokens}</span>
                                 {/if}
                             {/each}
                         {/if}
+                        {#if tokenUsage?.cachedTokens !== undefined && tokenUsage.cachedTokens > 0}
+                            {@const cachePct = tokenUsage.promptTokens ? Math.round((tokenUsage.cachedTokens / tokenUsage.promptTokens) * 100) : null}
+                            <span class="pl-4 text-sm text-cyan-400">{language.cachedTokens}</span>
+                            <span class="text-sm text-cyan-400 justify-self-end">
+                                {tokenUsage.cachedTokens.toLocaleString()} {language.tokens}{cachePct !== null ? ` (${cachePct}%)` : ''}
+                            </span>
+                        {/if}
                         <span class="text-green-500">{language.outputTokens}</span>
-                        <span class="text-green-500 justify-self-end">{$alertGenerationInfoStore.genInfo.outputTokens ?? '?'} {language.tokens}</span>
+                        <span class="text-green-500 justify-self-end">{genInfo.outputTokens?.toLocaleString() ?? '?'} {language.tokens}</span>
+                        {#if tokenUsage?.reasoningTokens !== undefined && tokenUsage.reasoningTokens > 0}
+                            <span class="pl-4 text-sm text-purple-400">{language.reasoningTokens}</span>
+                            <span class="text-sm text-purple-400 justify-self-end">{tokenUsage.reasoningTokens.toLocaleString()} {language.tokens}</span>
+                        {/if}
+                        {#if tokenUsage?.totalTokens !== undefined}
+                            <span class="text-textcolor">{language.totalTokens}</span>
+                            <span class="text-textcolor justify-self-end">{tokenUsage.totalTokens.toLocaleString()} {language.tokens}</span>
+                        {/if}
                         <span class="text-gray-400">{language.maxContextSize}</span>
-                        <span class="text-gray-400 justify-self-end">{$alertGenerationInfoStore.genInfo.maxContext ?? '?'} {language.tokens}</span>
+                        <span class="text-gray-400 justify-self-end">{genInfo.maxContext?.toLocaleString() ?? '?'} {language.tokens}</span>
                     </div>
-                    <span class="text-textcolor2 text-sm">{language.tokenWarning}</span>
+                    <span class="text-textcolor2 text-sm mt-2 block">{tokenUsage ? language.tokenUsageReportedByApi : language.tokenWarning}</span>
                 {/if}
                 {#if generationInfoMenuIndex === 1}
                 <div class="grid grid-cols-2 gap-y-2 gap-x-4 mt-4">

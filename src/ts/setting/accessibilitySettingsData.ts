@@ -140,6 +140,13 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['request', 'info', 'chat']
     },
     {
+        id: 'acc.showTokenUsage',
+        type: 'check',
+        labelKey: 'showTokenUsage',
+        bindKey: 'showTokenUsage',
+        keywords: ['token', 'usage', 'chat', 'count']
+    },
+    {
         id: 'acc.inlayErrorResponse',
         type: 'check',
         labelKey: 'inlayErrorResponse',

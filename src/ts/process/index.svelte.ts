@@ -11,6 +11,7 @@ import { replaceThoughtBlocks } from "../parser/thoughts";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { findCharacterbyId, getAuthorNoteDefaultText, getPersonaPrompt, getUserName, isLastCharPunctuation, trimUntilPunctuation, parseToggleSyntax, prebuiltAssetCommand } from "../util";
 import { requestChatData, isTruncatedFinishReason } from "./request/request";
+import { applyTokenUsageToGenerationInfo, parseTokenUsage } from "./request/usage";
 import { stableDiff } from "./stableDiff";
 import { processScript, processScriptFull, risuChatParser } from "./scripts";
 import { exampleMessage } from "./exampleMessages";
@@ -1820,6 +1821,16 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             targetGenInfo.truncated = isTruncatedFinishReason(targetGenInfo.stopReason)
             DBState.db.characters[selectedChar].reloadKeys += 1
         }
+        const rawStreamUsage = lastResponseChunk?.['__usage'] ?? lastResponseChunk?.['__usageMetadata']
+        if(targetGenInfo && rawStreamUsage){
+            try {
+                const parsedUsage = parseTokenUsage(JSON.parse(rawStreamUsage))
+                if(parsedUsage){
+                    applyTokenUsageToGenerationInfo(targetGenInfo, parsedUsage)
+                    DBState.db.characters[selectedChar].reloadKeys += 1
+                }
+            } catch {}
+        }
 
         addRerolls(generationId, Object.entries(lastResponseChunk).filter(([key]) => !key.startsWith('__')).map(([, value]) => value))
 
@@ -1858,9 +1869,17 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         }
     }
     else{
-        if(generationInfo && req.type === 'success' && req.finishReason){
-            generationInfo.stopReason = req.finishReason
-            generationInfo.truncated = isTruncatedFinishReason(req.finishReason)
+        if(generationInfo && req.type === 'success'){
+            if(req.finishReason){
+                generationInfo.stopReason = req.finishReason
+                generationInfo.truncated = isTruncatedFinishReason(req.finishReason)
+            }
+            if(req.usage){
+                applyTokenUsageToGenerationInfo(generationInfo, req.usage)
+            }
+        }
+        else if(generationInfo && req.type === 'multiline' && req.usage){
+            applyTokenUsageToGenerationInfo(generationInfo, req.usage)
         }
         const msgs = (req.type === 'success') ? [['char',req.result]] as const 
                     : (req.type === 'multiline') ? req.result
@@ -1953,6 +1972,10 @@ export async function sendChat(chatProcessIndex = -1,arg:{
 
     let needsAutoContinue = false
     const resultTokens = await tokenize(result) + (arg.usedContinueTokens || 0)
+    if(generationInfo && !generationInfo.tokenUsage?.completionTokens){
+        generationInfo.outputTokens = resultTokens
+        DBState.db.characters[selectedChar].reloadKeys += 1
+    }
     if(DBState.db.autoContinueMinTokens > 0 && resultTokens < DBState.db.autoContinueMinTokens){
         needsAutoContinue = true
     }
