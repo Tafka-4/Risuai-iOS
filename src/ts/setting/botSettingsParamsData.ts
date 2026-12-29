@@ -276,9 +276,11 @@ export const modelSpecificParameterItems: SettingItem[] = [
             ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') ||
             ctx.modelInfo.parameters.includes('reasoning_effort_none') ||
             ctx.modelInfo.parameters.includes('reasoning_effort_xhigh') ||
-            ctx.modelInfo.parameters.includes('reasoning_effort_max'),
+            ctx.modelInfo.parameters.includes('reasoning_effort_max') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_optional'),
         options: {
             segmentOptions: [
+                { value: -1000, label: 'Default', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_optional') },
                 { value: -1, label: 'Minimal', condition: (ctx) => !ctx.modelInfo.parameters.includes('reasoning_effort_none') && !ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') },
                 { value: -1, label: 'None', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_none') },
                 { value: 0, label: 'Low', condition: (ctx) => !ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') },

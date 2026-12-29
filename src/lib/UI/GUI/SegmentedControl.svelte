@@ -38,10 +38,8 @@
             indicatorVisible = false;
             return;
         }
-        const containerRect = containerRef.getBoundingClientRect();
-        const btnRect = activeBtn.getBoundingClientRect();
-        const x = btnRect.left - containerRect.left;
-        const width = btnRect.width;
+        const x = activeBtn.offsetLeft;
+        const width = activeBtn.offsetWidth;
         const wasHidden = !indicatorVisible;
         // Coming from no selection: jump to the target and fade in instead of sliding
         if (wasHidden) snap = true;
@@ -99,6 +97,7 @@
             class:px-2={size === 'sm'}
             class:py-1={size === 'sm'}
             class:px-4={size === 'md'}
+            class:max-sm:px-2.5={size === 'md'}
             class:py-2={size === 'md'}
             class:px-6={size === 'lg'}
             class:py-3={size === 'lg'}
@@ -117,6 +116,8 @@
         position: relative;
         display: inline-flex;
         width: fit-content;
+        max-width: 100%;
+        overflow-x: auto;
         align-items: center;
         border-radius: var(--radius-lg);
         background-color: var(--risu-theme-darkbg);

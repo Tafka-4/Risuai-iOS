@@ -538,6 +538,57 @@ describe('OpenAI Responses API helpers', () => {
         expect(body.reasoning?.summary).toBeUndefined()
     })
 
+    it('omits reasoning when reasoning_effort_optional is set to default (-1000)', async () => {
+        mocks.db.reasoningEffort = -1000
+
+        const body = await __testResponsesAPI.buildResponsesBody(baseArg({
+            modelInfo: {
+                ...baseArg().modelInfo,
+                parameters: ['temperature', 'top_p', 'reasoning_effort', 'reasoning_effort_none', 'reasoning_effort_xhigh', 'reasoning_effort_optional'],
+            },
+        }))
+
+        expect(body.reasoning).toBeUndefined()
+    })
+
+    it('sends reasoning_effort for optional custom models when explicitly selected', async () => {
+        mocks.db.reasoningEffort = 1
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'reverse_proxy',
+            customURL: 'https://proxy.example/v1/chat/completions',
+            previewBody: true,
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'reverse_proxy',
+                parameters: ['temperature', 'top_p', 'reasoning_effort', 'reasoning_effort_none', 'reasoning_effort_xhigh', 'reasoning_effort_optional'],
+            },
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.body.reasoning_effort).toBe('medium')
+    })
+
+    it('omits reasoning_effort for optional custom models when set to default (-1000)', async () => {
+        mocks.db.reasoningEffort = -1000
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'reverse_proxy',
+            customURL: 'https://proxy.example/v1/chat/completions',
+            previewBody: true,
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'reverse_proxy',
+                parameters: ['temperature', 'top_p', 'reasoning_effort', 'reasoning_effort_none', 'reasoning_effort_xhigh', 'reasoning_effort_optional'],
+            },
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.body.reasoning_effort).toBeUndefined()
+    })
+
     it('lets reverse proxy additional params override Responses reasoning summaries', async () => {
         mocks.db.additionalParams = [
             ['reasoning.summary', 'detailed'],

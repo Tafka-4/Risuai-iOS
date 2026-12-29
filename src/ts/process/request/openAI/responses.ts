@@ -358,8 +358,7 @@ async function buildResponsesBody(arg:RequestDataArgumentExtended):Promise<Recor
     if(body.tools.length === 0){
         delete body.tools
     }
-    if(arg.modelInfo.parameters.includes('reasoning_effort' as any)){
-        body.reasoning ??= {}
+    if(arg.modelInfo.parameters.includes('reasoning_effort' as any) && body.reasoning?.effort !== undefined){
         body.reasoning.summary ??= 'auto'
     }
     if(arg.aiModel === 'ollama-cloud'){

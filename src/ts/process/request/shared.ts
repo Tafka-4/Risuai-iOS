@@ -15,6 +15,7 @@ export type LLMParameter =
     | 'reasoning_effort_none'
     | 'reasoning_effort_xhigh'
     | 'reasoning_effort_max'
+    | 'reasoning_effort_optional'
     | 'thinking_tokens'
     | 'verbosity'
 
@@ -25,6 +26,7 @@ const reasoningCapabilityParameters: LLMParameter[] = [
     'reasoning_effort_none',
     'reasoning_effort_xhigh',
     'reasoning_effort_max',
+    'reasoning_effort_optional',
 ]
 
 export function isReasoningCapabilityParameter(parameter: LLMParameter): boolean {
@@ -151,8 +153,12 @@ export function applyParameters(
     const reasoningMinEffort = parameters.includes('reasoning_effort_min_medium') ? 'medium' : 'low'
     const supportsXHighReasoning = parameters.includes('reasoning_effort_xhigh')
     const supportsMaxReasoning = parameters.includes('reasoning_effort_max')
+    const isOptionalReasoning = parameters.includes('reasoning_effort_optional')
 
-    function getEffort(effort: number, disabledEffort: 'minimal' | 'none' = 'minimal', supportsXHigh = false, supportsMax = false, minEffort: 'low' | 'medium' = 'low') {
+    function getEffort(effort: number | undefined, disabledEffort: 'minimal' | 'none' = 'minimal', supportsXHigh = false, supportsMax = false, minEffort: 'low' | 'medium' = 'low', optional = false): string | number {
+        if (effort === -1000 || (optional && (effort === undefined || effort === null))) {
+            return -1000
+        }
         switch (effort) {
             case -1: {
                 return disabledEffort
@@ -256,7 +262,8 @@ export function applyParameters(
                         reasoningDisabledEffort,
                         supportsXHighReasoning,
                         supportsMaxReasoning,
-                        reasoningMinEffort
+                        reasoningMinEffort,
+                        isOptionalReasoning
                     )
                     break
                 }
@@ -319,7 +326,8 @@ export function applyParameters(
                     reasoningDisabledEffort,
                     supportsXHighReasoning,
                     supportsMaxReasoning,
-                    reasoningMinEffort
+                    reasoningMinEffort,
+                    isOptionalReasoning
                 )
                 break
             }
