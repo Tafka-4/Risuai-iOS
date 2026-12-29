@@ -493,6 +493,8 @@
 
 
 {#snippet genInfo()}
+    {@const showRequestInfo = DBState.db.requestInfoInsideChat || aiLawApplies()}
+    {@const compactUsage = (DBState.db.showTokenUsage ?? true) ? formatCompactTokenUsage(messageGenerationInfo, { isStreaming }) : ''}
     <div class="flex flex-col items-end">
         {#if messageGenerationInfo?.truncated}
             <div class="text-sm p-1 text-draculared border-darkborderc float-end mr-2 my-1 rounded-md flex justify-center items-center"
@@ -504,8 +506,6 @@
                 </span>
             </div>
         {/if}
-        {@const showRequestInfo = DBState.db.requestInfoInsideChat || aiLawApplies()}
-        {@const compactUsage = (DBState.db.showTokenUsage ?? true) ? formatCompactTokenUsage(messageGenerationInfo, { isStreaming }) : ''}
         {#if messageGenerationInfo && (showRequestInfo || compactUsage)}
             <button class="text-sm p-1 text-textcolor2 border-darkborderc float-end mr-2 my-1
                     hover:ring-darkbutton hover:ring-3 rounded-md hover:text-textcolor transition-all flex flex-wrap justify-end items-center gap-x-1.5" 
