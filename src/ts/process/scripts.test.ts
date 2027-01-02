@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 //#region module mocks — processScriptFull pulls in browser-heavy modules
 
 vi.mock(import('../parser/parser.svelte'), () => ({
-    assetRegex: /{{(raw|img|image|video|audio|bg|emotion|asset|video-img|source|inlay|inlayed|inlayeddata)::(.+?)}}/g,
     risuChatParser: vi.fn((v: string) => v.replaceAll('{{marker}}', 'PARSED')),
 }) as unknown as typeof import('../parser/parser.svelte'))
 

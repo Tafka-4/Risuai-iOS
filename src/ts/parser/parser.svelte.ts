@@ -17,6 +17,7 @@ import hljs from 'highlight.js/lib/core'
 import 'highlight.js/styles/atom-one-dark.min.css'
 import { language } from 'src/lang';
 import { replaceThoughtBlocks } from './thoughts';
+import { assetRegex, normalizeAssetName } from './assetNames'
 import katex from 'katex'
 import { getModelInfo } from '../model/modellist';
 import { registerCBS, type matcherArg, type RegisterCallback } from '../cbs';
@@ -443,17 +444,14 @@ async function renderHighlightableMarkdown(data:string) {
 
 }
 
-export const assetRegex = /{{(raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source)::(.+?)}}/gms
-
 function getAssetSrc(assetArr: string[][], assetPaths: AssetPaths) {
     for (const asset of assetArr) {
         if (!asset[1]) continue
         const key = normalizeAssetName(asset[0])
-        assetPaths[key] ??= {
-            srcPaths: [],
-            ext: asset[2]
-        }
-        if(assetPaths[key].ext === asset[2]){
+        if (!key) continue
+        const ext = asset[2]?.toLowerCase()
+        assetPaths[key] ??= { srcPaths: [], ext }
+        if(assetPaths[key].ext === ext){
             assetPaths[key].srcPaths.push(asset[1])
         }
     }
@@ -461,15 +459,12 @@ function getAssetSrc(assetArr: string[][], assetPaths: AssetPaths) {
 
 function getEmoSrc(emoArr: string[][], emoPaths: AssetPaths) {
     for (const emo of emoArr) {
-        emoPaths[normalizeAssetName(emo[0])] = {
+        const key = normalizeAssetName(emo[0])
+        if (!key || !emo[1]) continue
+        emoPaths[key] = {
             srcPaths: [emo[1]]
         }
     }
-}
-
-// File pickers and imported cards can use different Unicode forms for the same name.
-export function normalizeAssetName(name: string) {
-    return name.trim().normalize('NFC').toLowerCase()
 }
 
 type AssetPaths = {[key:string]:{
@@ -477,12 +472,12 @@ type AssetPaths = {[key:string]:{
     ext?:string
 }}
 
-function indexAssets(char: character | simpleCharacterArgument) {
+function indexAssets(char: character | simpleCharacterArgument | groupChat) {
     const assetPaths: AssetPaths = Object.create(null)
     const emoPaths: AssetPaths = Object.create(null)
     getAssetSrc(char.additionalAssets ?? [], assetPaths)
     getAssetSrc(getModuleAssets(), assetPaths)
-    getEmoSrc(char.emotionImages ?? [], emoPaths)
+    if (char.type !== 'group') getEmoSrc(char.emotionImages ?? [], emoPaths)
     return { chaId: char.chaId, assetPaths, emoPaths }
 }
 
@@ -490,7 +485,7 @@ function indexAssets(char: character | simpleCharacterArgument) {
 // observe the previous effect's asset table.
 const selectedAssets = $derived.by(() => {
     const char = DBState.db.characters?.[selIdState.selId]
-    return char?.type === 'character' ? indexAssets(char) : null
+    return char ? indexAssets(char) : null
 })
 
 const imageCBS = ['img', 'image', 'emotion', 'asset', 'bg', 'raw', 'path', 'source']
@@ -507,6 +502,7 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
     let cx: number|null = null
 
     data = await replaceAsync(data, assetRegex, async (full:string, type:string, name:string) => {
+        type = type.toLowerCase()
         name = normalizeAssetName(name)
 
         // Swap image-related assets for the hidden image placeholder when hideAllImages is enabled.
@@ -526,6 +522,7 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
             }
         }
 
+        if (!name) return ''
         if(type === 'emotion'){
             const srcPath = emoPaths?.[name]?.srcPaths?.[0]
             const path = srcPath ? await getFileSrc(srcPath) : null
@@ -554,7 +551,7 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
                 return ''
             }
 
-            match = getClosestMatch(name, assetPaths)
+            match = getClosestMatch(name, assetPaths, DBState.db.assetMaxDifference)
 
             if(!match){
                 return ''
@@ -620,17 +617,54 @@ async function parseAdditionalAssets(data:string, char:simpleCharacterArgument|c
     return data
 }
 
-function getClosestMatch(name: string, assetPaths: AssetPaths) {
-    const trimmedName = trimmer(name)
-    let bestDistance = DBState.db.assetMaxDifference
+// A card can explicitly name a nested asset, but URLs, root-relative paths
+// and directory traversal are not image keywords.
+const externalImage = /[:\\?#]|^\/|(?:^|\/)\.\.?(?:\/|$)/
+
+// Capture reactive inputs before ChatBody waits for the rendered HTML. Match
+// literal names first, then the URI-encoded filenames produced by Markdown.
+export function getChatImageResolver() {
+    const paths = selectedAssets?.assetPaths
+    const maxDifference = DBState.db.assetMaxDifference
+    return (source: string) => {
+        if (!paths || !source || source.includes(':')) return
+        let name = normalizeAssetName(source)
+        if (externalImage.test(name)) return
+        if (paths[name]) return paths[name].srcPaths[0]
+        if (name.includes('%')) {
+            try {
+                name = normalizeAssetName(decodeURIComponent(source))
+            } catch {
+                return
+            }
+            if (externalImage.test(name)) return
+            if (paths[name]) return paths[name].srcPaths[0]
+        }
+        if (!name || name.length > 200 || name.includes('/')) return
+        return getClosestMatch(name, paths, maxDifference, true)?.srcPaths[0]
+    }
+}
+
+function getClosestMatch(name: string, assetPaths: AssetPaths, bestDistance: number, rawImage = false) {
+    const directory = name.slice(0, name.lastIndexOf('/') + 1)
+    const trimmedName = trimmer(name.slice(directory.length))
+    if (!trimmedName) return null
+    // A raw src may be an ordinary filename rather than a requested asset.
+    // Keep short keywords exact (apart from separators and file extensions).
+    if (rawImage) bestDistance = trimmedName.length < 3 ? 0 : Math.min(bestDistance, Math.floor(trimmedName.length / 2))
     let match: AssetPaths[string] | null = null
     // Search the same names as exact lookup, including module-only characters.
     // Keep the first candidate on ties and don't overwrite duplicate variants.
     for (const key in assetPaths) {
-        const candidate = trimmer(key)
-        if (Math.abs(trimmedName.length - candidate.length) > bestDistance) continue
+        if (key.lastIndexOf('/') !== directory.length - 1 || !key.startsWith(directory)) continue
+        if (rawImage && externalImage.test(key)) continue
+        const candidate = trimmer(key.slice(directory.length))
+        if (!candidate || Math.abs(trimmedName.length - candidate.length) > bestDistance) continue
         if (candidate === trimmedName) return assetPaths[key]
+        if (bestDistance === 0) continue
         const distance = getDistance(trimmedName, candidate)
+        // The default allowance (4) can otherwise replace an entire short name.
+        if (distance >= Math.min(trimmedName.length, candidate.length)) continue
         if (distance <= bestDistance && (!match || distance < bestDistance)) {
             match = assetPaths[key]
             bestDistance = distance
@@ -640,7 +674,7 @@ function getClosestMatch(name: string, assetPaths: AssetPaths) {
 }
 
 //Levenshtein distance, new with 1d array
-export function getDistance(a:string, b:string) {
+function getDistance(a:string, b:string) {
     const h = a.length + 1
     const w = b.length + 1
     let d = new Int16Array(h * w)
@@ -662,7 +696,7 @@ export function getDistance(a:string, b:string) {
 }
 
 function trimmer(str:string){
-    return str.replace(/\.(?:webp|png|jpg|jpeg|gif|avif|bmp|mp4|webm|avi|m4p|m4v|mp3|wav|ogg)$/, '')
+    return str.replace(/\.(?:webp|png|jpg|jpeg|gif|avif|bmp|svg|mp4|webm|avi|m4p|m4v|mp3|wav|ogg)$/, '')
         .trim().replace(/[_ .-]/g, '')
 }
 

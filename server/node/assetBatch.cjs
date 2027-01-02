@@ -44,28 +44,37 @@ module.exports = function assetBatch(directory, shared) {
                 return res.sendStatus(400);
             }
             if (!validManifest(entries) || !Buffer.isBuffer(req.body)) return res.sendStatus(400);
-            const staged = new Map();
+            // Validate the whole batch before creating any temporary files.
             let offset = 0;
+            for (const [key, size] of entries) {
+                const bytes = req.body.subarray(offset, offset + size);
+                offset += size;
+                if (bytes.length !== size || createHash('sha256').update(bytes).digest('hex') !== key.slice(7, 71)) {
+                    return res.status(400).send('Incorrect asset size or digest');
+                }
+            }
+            if (offset !== req.body.length) return res.sendStatus(400);
+
+            const staged = new Map();
+            let status = 200;
+            offset = 0;
             try {
                 for (const [key, size] of entries) {
-                    const bytes = req.body.subarray(offset, offset + size);
-                    offset += size;
-                    if (bytes.length !== size || createHash('sha256').update(bytes).digest('hex') !== key.slice(7, 71)) {
-                        return res.status(400).send('Incorrect asset size or digest');
-                    }
                     const temp = path.join(directory, '.upload-' + randomUUID());
                     staged.set(key, temp);
-                    await fs.writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+                    await fs.writeFile(temp, req.body.subarray(offset, offset + size), { flag: 'wx', mode: 0o600 });
+                    offset += size;
                 }
-                if (offset !== req.body.length) return res.sendStatus(400);
-                if (!await shared.publishAssets(req, staged)) return res.status(412).end();
-                res.json({ saved: entries.length });
+                if (!await shared.publishAssets(req, staged)) status = 412;
             } catch (error) {
-                if (error.code === 'ENOSPC' || error.code === 'EDQUOT') return res.sendStatus(507);
-                throw error;
+                if (error.code !== 'ENOSPC' && error.code !== 'EDQUOT') throw error;
+                status = 507;
             } finally {
                 for (const temp of staged.values()) await fs.rm(temp, { force: true });
             }
+            if (status === 412) return res.status(412).end();
+            if (status === 507) return res.sendStatus(507);
+            res.json({ saved: entries.length });
         }
     };
 };

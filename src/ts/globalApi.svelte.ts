@@ -113,6 +113,7 @@ const pathCache: { [key: string]: string } = {}
  * @returns {Promise<string>} - A promise that resolves to the source URL of the file.
  */
 export async function getFileSrc(loc: string) {
+    if (!loc) return ''
     if (isTauri) {
         if (loc.startsWith('assets')) {
             if (appDataDirPath === '') {

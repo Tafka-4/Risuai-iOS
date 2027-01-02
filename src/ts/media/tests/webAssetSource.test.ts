@@ -40,8 +40,56 @@ describe('web asset loading', () => {
                 .mockResolvedValueOnce(Response.json({ able: false }))
                 .mockResolvedValueOnce(new Response(null, { status: 507 }))
         )
+        const read = vi.fn().mockResolvedValue(image)
+        const source = createWebAssetSource(read)
+        expect(await source.get(path)).toBe(dataUrl)
+        expect(await source.get(path)).toBe(dataUrl)
+        expect(read).toHaveBeenCalledTimes(1)
+    })
+
+    it('restores evicted worker images on the next render without duplicating simultaneous reads', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: {} } })
+        const fetch = vi.fn()
+            .mockResolvedValueOnce(Response.json({ able: true }))
+            .mockResolvedValueOnce(Response.json({ able: false }))
+            .mockResolvedValueOnce(Response.json({ done: true }))
+        vi.stubGlobal('fetch', fetch)
+        const read = vi.fn().mockResolvedValue(image)
+        const source = createWebAssetSource(read)
+        const url = `/sw/img/${Buffer.from(path).toString('hex')}`
+        expect(await source.get(path)).toBe(url)
+        expect(read).not.toHaveBeenCalled()
+        expect(await Promise.all([source.get(path), source.get(path)])).toEqual([url, url])
+        expect(read).toHaveBeenCalledTimes(1)
+        expect(fetch.mock.calls.at(-1)[1].body).toEqual(image)
+    })
+
+    it('switches from first-visit data to worker URLs and back when control changes', async () => {
+        const serviceWorker = { controller: null as object | null }
+        vi.stubGlobal('navigator', { serviceWorker })
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ able: true })))
         const source = createWebAssetSource(async () => image)
         expect(await source.get(path)).toBe(dataUrl)
+        serviceWorker.controller = {}
+        expect(await source.get(path)).toBe(`/sw/img/${Buffer.from(path).toString('hex')}`)
+        serviceWorker.controller = null
+        expect(await source.get(path)).toBe(dataUrl)
+    })
+
+    it('never lets an old in-flight read repopulate an invalidated fallback', async () => {
+        vi.stubGlobal('navigator', { serviceWorker: { controller: null } })
+        // The project targets ES2023, before Promise.withResolvers.
+        let finish: (bytes: Uint8Array) => void
+        const old = new Promise<Uint8Array>(resolve => { finish = resolve })
+        const read = vi.fn().mockReturnValueOnce(old).mockResolvedValue(image)
+        const source = createWebAssetSource(read)
+        const pending = source.get(path)
+        source.invalidate(path)
+        expect(await source.get(path)).toBe(dataUrl)
+        finish(Uint8Array.of(1))
+        await pending
+        expect(await source.get(path)).toBe(dataUrl)
+        expect(read).toHaveBeenCalledTimes(2)
     })
 
     it('uses the encoded worker URL only after registering the detected image format', async () => {

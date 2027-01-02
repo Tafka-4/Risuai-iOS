@@ -8,7 +8,27 @@ vi.mock('../stores.svelte', () => ({ CharEmotion: { set: vi.fn() } }))
 vi.mock('./processzip', () => ({ processZip: vi.fn() }))
 vi.mock('./request/request', () => ({ requestChatData: vi.fn() }))
 
-import { applyImageOrientation } from './stableDiff'
+import { applyImageOrientation, generateAIImage } from './stableDiff'
+import { getDatabase } from '../storage/database.svelte'
+import { globalFetch, readImage } from '../globalApi.svelte'
+import { processZip } from './processzip'
+
+test('character reference mode without an avatar generates without waiting on an empty image', async () => {
+  vi.mocked(getDatabase).mockReturnValue({
+    sdProvider: 'novelai',
+    NAIImgUrl: 'https://example.test/generate',
+    NAIImgModel: 'nai-diffusion-4-5-full',
+    NAIImgConfig: { width: 768, height: 1024, reference_mode: 'character' }
+  } as ReturnType<typeof getDatabase>)
+  vi.mocked(globalFetch).mockResolvedValue({ ok: true, data: new Uint8Array() } as Awaited<ReturnType<typeof globalFetch>>)
+  vi.mocked(processZip).mockResolvedValue('data:image/png;base64,AA==')
+  const result = await generateAIImage('test', { image: '' } as Parameters<typeof generateAIImage>[1], '', 'inlay')
+  expect(result).toBe('data:image/png;base64,AA==')
+  expect(readImage).not.toHaveBeenCalled()
+  expect(globalFetch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    body: expect.objectContaining({ parameters: expect.objectContaining({ director_reference_images: [] }) })
+  }))
+})
 
 describe('applyImageOrientation', () => {
   test('keeps configured dimensions without an orientation', () => {

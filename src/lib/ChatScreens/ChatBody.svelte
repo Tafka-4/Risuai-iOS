@@ -1,11 +1,11 @@
 <script lang="ts">
     import isEqual from "lodash/isEqual"
+    import { getAbortSignal, tick } from "svelte"
     import { DBState } from 'src/ts/stores.svelte'
     import { sleep } from "src/ts/util"
     import { alertError } from "../../ts/alert"
-    import { addMetadataToElement, getDistance, normalizeAssetName, ParseMarkdown, postTranslationParse, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
+    import { addMetadataToElement, getChatImageResolver, ParseMarkdown, postTranslationParse, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from "../../ts/parser/parser.svelte"
     import { getLLMCache, translateHTML } from "../../ts/translator/translator"
-    import { getModuleAssets } from "src/ts/process/modules";
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc } from "src/ts/globalApi.svelte";
 
@@ -183,91 +183,40 @@
         }
     }
 
-    const checkImg = () => {
-        if(!DBState.db.newImageHandlingBeta || !bodyRoot){
-            return
-        }
-        const imgs = bodyRoot.querySelectorAll('img:not([src^="data:"]):not([src^="http:"]):not([src^="https:"]):not([src^="blob:"]):not([src^="file:"]):not([src^="tauri:"]):not([src^="/sw/img/"]):not([noimage])') as NodeListOf<HTMLImageElement>
-        
-        if (imgs.length > 0) {
-            const currentCharacter = getCurrentCharacter()
-            const styl = currentCharacter.prebuiltAssetStyle
-            const assets = getModuleAssets().concat(currentCharacter.additionalAssets ?? [])
-            const normalizedAssets = assets.map((asset) => {
-                return {
-                    name: normalizeAssetName(asset[0]),
-                    path: asset[1]
-                }
-            })
-            const exactAssets = new Map(normalizedAssets.map((asset) => [asset.name, asset.path]))
-
-            imgs.forEach(async (img) => {
-                const original = img.getAttribute('src')
-                const name = normalizeAssetName(original ?? '')
-
-                if(
-                    !name || name.length > 200 ||
-                    name.includes(':')
-                ){
-                    img.setAttribute('noimage', 'true')
-                    return
-                }
-                
-                const foundAsset = exactAssets.get(name)
-                if(foundAsset){
-                    const src = await getFileSrc(foundAsset)
-                    if (!src || img.getAttribute('src') !== original) return
-                    img.classList.add('root-loaded-image')
-                    img.classList.add('root-loaded-image-' + styl)
-                    img.src = src
-                    return
-                }
-
-                if(name.length < 3){
-                    img.setAttribute('noimage', 'true')
-                    return
-                }
-                const prefixLoc = name.lastIndexOf('.')
-                const prefix = prefixLoc > 0 ? name.substring(0, prefixLoc) : ''
-                let currentDistance = 1000
-                let currentFound = ''
-                for(const asset of normalizedAssets){
-                    if(!asset.name.startsWith(prefix)){
-                        continue
-                    }
-                    const distance = getDistance(name, asset.name)
-                    if(distance < currentDistance){
-                        currentDistance = distance
-                        currentFound = asset.path
-                    }
-                }
-                if(currentFound){
-                    const got = await getFileSrc(currentFound)
-                    if (!got || img.getAttribute('src') !== original) return
-                    img.setAttribute('src', got)
-
-                    if(img.classList.length === 0){
-                        img.classList.add('root-loaded-image')
-                        img.classList.add('root-loaded-image-' + styl)
-                    }
-                    img.removeAttribute('noimage')
-                }
-                else{
-                    img.setAttribute('noimage', 'true')
-                }
-            })
-        }
-    }
-
     let markParsingResult = $derived.by(() => markParsing(msgDisplay, character, idx, renderRevision))
 
     $effect(() => {
-        if(shouldRenderRawStreaming){
-            return
+        const root = bodyRoot
+        if(shouldRenderRawStreaming || !root || !DBState.db.newImageHandlingBeta || DBState.db.hideAllImages) return
+
+        const signal = getAbortSignal()
+        const resolveImage = getChatImageResolver()
+        const dynamic = getCurrentCharacter()?.prebuiltAssetStyle === 'dynamic'
+
+        function checkImages() {
+            if (signal.aborted) return
+            for (const img of root.querySelectorAll<HTMLImageElement>('img[src]:not([noimage])')) {
+                const original = img.getAttribute('src')
+                const path = resolveImage(original)
+                if (!path) continue
+                getFileSrc(path).then(src => {
+                    if (!src || signal.aborted || !root.contains(img) || img.getAttribute('src') !== original) return
+                    if (!img.classList.length && !img.matches('[style], [width], [height]')) {
+                        img.classList.add('root-loaded-image')
+                        if (dynamic) img.classList.add('root-loaded-image-dynamic')
+                    }
+                    img.src = src
+                })
+            }
         }
-        markParsingResult
-        checkImg()
-        markParsingResult.then(checkImg)
+
+        // Pending HTML can stay visible during translation. Check the final DOM
+        // only after Svelte has committed the await block for this render.
+        checkImages()
+        markParsingResult.then(async () => {
+            await tick()
+            checkImages()
+        })
     })
 </script>
 

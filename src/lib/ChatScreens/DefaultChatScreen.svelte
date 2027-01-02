@@ -19,6 +19,7 @@
     import { stopTTS } from "src/ts/process/tts";
     import MainMenu from '../UI/MainMenu.svelte';
     import AssetInput from './AssetInput.svelte';
+    import { assetKind } from 'src/ts/media/assetKind';
     import { aiLawApplies, chatFoldedState, chatFoldedStateMessageIndex, downloadFile } from 'src/ts/globalApi.svelte';
     import { runTrigger } from 'src/ts/process/triggers';
     import { v4 } from 'uuid';
@@ -1035,14 +1036,8 @@
             {#if toggleStickers}
                 <div class="ml-4 flex flex-wrap">
                     <AssetInput currentCharacter={currentCharacter} onSelect={(additionalAsset)=>{
-                        let fileType = 'img'
-                        if(additionalAsset.length > 2 && additionalAsset[2]) {
-                            const fileExtension = additionalAsset[2]
-                            if(fileExtension === 'mp4' || fileExtension === 'webm')
-                                fileType = 'video'
-                            else if(fileExtension === 'mp3' || fileExtension === 'wav')
-                                fileType = 'audio'
-                        }
+                        const fileType = assetKind(additionalAsset)
+                        if (!fileType) return
                         messageInput += `<span class='notranslate' translate='no'>{{${fileType}::${additionalAsset[0]}}}</span> *${additionalAsset[0]} added*`
                         updateInputSizeAll()
                     }}/>

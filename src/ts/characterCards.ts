@@ -1304,7 +1304,6 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
     let img = await readCardExportImage(char.image)
     const spec:'v2'|'v3' = arg.spec ?? 'v2' //backward compatibility
     try{
-        char.image = ''
         img = type === 'png' ? (await reencodeImage(img)) : img
         const localWriter = arg.writer ?? (new LocalWriter())
         if(!arg.writer && type !== 'json'){
@@ -1390,7 +1389,6 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
         }
         else if(spec === 'v3'){
             const card = createBaseV3(char)
-            const seenPaths = new Set<string>()
             if(card.data.assets && card.data.assets.length > 0){
                 for(let i=0;i<card.data.assets.length;i++){
                     alertStore.set({
@@ -1398,10 +1396,10 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                         msg: 'Loading... (Adding Assets)',
                         submsg: (i / card.data.assets.length * 100).toFixed(2)
                     })
-                    let key = card.data.assets[i].uri
+                    const asset = card.data.assets[i]
+                    const key = asset.uri
                     let rData:Uint8Array
                     if(key === 'ccdefault:' && type !== 'png'){
-                        key = char.image
                         rData = img
                     }
                     else if(isKnownUri(key)){
@@ -1411,19 +1409,26 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                         rData = await readImage(key)
                     }
                     assetIndex++
+                    // Compression can change the format; the logical asset name used
+                    // by scripts stays unchanged, but the exported file must match its bytes.
+                    const encoded = await compressImage(rData)
+                    const imageType = getImageType(encoded)
+                    if(imageType !== 'Unknown'){
+                        asset.ext = imageType.toLowerCase()
+                    }
                     if(type === 'png'){
-                        const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
-                        card.data.assets[i].uri = `__asset:${assetIndex}`
+                        const b64encoded = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength).toString('base64')
+                        asset.uri = `__asset:${assetIndex}`
                         await writer.write("chara-ext-asset_:" + assetIndex, b64encoded)
                     }
                     else if(type === 'json'){
-                        const b64encoded = Buffer.from(await compressImage(rData)).toString('base64')
-                        card.data.assets[i].uri = `data:application/octet-stream;base64,${b64encoded}`
+                        const b64encoded = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength).toString('base64')
+                        asset.uri = `data:application/octet-stream;base64,${b64encoded}`
                     }
-                    else{
+                    else if(writer instanceof CharXWriter){
                         let type = 'other'
                         let itype = 'other'
-                        switch(card.data.assets[i].type){
+                        switch(asset.type){
                             case 'emotion':
                                 type = 'emotion'
                                 break
@@ -1437,7 +1442,8 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                                 type = 'icon'
                                 break
                         }
-                        switch(card.data.assets[i].ext){
+                        switch(asset.ext?.toLowerCase()){
+                            case 'bmp':
                             case 'png':
                             case 'jpg':
                             case 'jpeg':
@@ -1480,30 +1486,15 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                                 itype = 'code'
                         }
 
-                        let path = ''
-                        let name = card.data.assets[i].name || `asset_${assetIndex}`
-                        if(name.length > 100){
-                            name = name.substring(0,100)
-                        }
-                        const ext = card.data.assets[i].ext === 'unknown' ? 'png' : card.data.assets[i].ext
-                        const baseDir = card.data.assets[i].ext === 'unknown'
-                            ? `assets/${type}/image`
-                            : `assets/${type}/${itype}`
-
-                        // Generate unique path to avoid duplicate filenames
-                        let uniqueName = name
-                        let suffix = 0
-                        while(seenPaths.has(`${baseDir}/${uniqueName}.${ext}`)){
-                            suffix++
-                            uniqueName = `${name}_${suffix}`
-                        }
-                        path = `${baseDir}/${uniqueName}.${ext}`
-                        seenPaths.add(path)
-
-                        card.data.assets[i].uri = 'embeded://' + path
-                        const imageType = getImageType(rData)
-                        const metaPath = `x_meta/${uniqueName}.json`
-                        if(imageType === 'PNG' && writer instanceof CharXWriter){
+                        const name = (asset.name || `asset_${assetIndex}`).slice(0, 100).replace(/[\\/]/g, '_')
+                        const ext = asset.ext && asset.ext !== 'unknown' ? asset.ext.replace(/[\\/]/g, '_') : 'png'
+                        const baseDir = `assets/${type}/${asset.ext === 'unknown' ? 'image' : itype}`
+                        // The ZIP writer also sanitizes and deduplicates names. Link
+                        // to its actual entry, not the requested pre-sanitization path.
+                        const path = await writer.write(`${baseDir}/${name}.${ext}`, encoded)
+                        asset.uri = 'embeded://' + path
+                        const metaPath = `x_meta/${path.slice(baseDir.length + 1, -ext.length - 1)}.json`
+                        if(getImageType(rData) === 'PNG'){
                             const metadatas:Record<string,string> = {}
                             const gen = PngChunk.readGenerator(rData)
                             for await (const chunk of gen){
@@ -1526,7 +1517,6 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
                                 'type': imageType
                             }), 'utf-8'), 6)
                         }
-                        await writer.write(path, Buffer.from(await compressImage(rData)))
                     }
                 }
             }

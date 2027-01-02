@@ -34,6 +34,7 @@
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
     import { placeMessageActions, type MessageActionId } from "../../ts/messageActions"
     import { formatCompactTokenUsage } from "../../ts/process/request/usage"
+    import { clipboardImage } from "../../ts/media/clipboardImage"
 
     const HOTKEY_ACTIONS:MessageActionId[] = ['translate', 'edit', 'copy', 'remove']
 
@@ -772,143 +773,34 @@
                         margin-right: auto;
                     `)
                     
-                    if(url && (url.startsWith('http://asset.localhost') || url.startsWith('https://asset.localhost') || url.startsWith('https://sv.risuai') || url.startsWith('data:') || url.startsWith('http') || url.startsWith('/'))){
+                    if (url) {
                         try {
-                            let fetchUrl = url
-                            if(url.startsWith('/')) {
-                                fetchUrl = window.location.origin + url
-                            }
-                            
-                            const data = await fetch(fetchUrl)
-                            if (data.ok) {
-                                const canvas = document.createElement('canvas')
-                                const ctx = canvas.getContext('2d')
-                                const imgElement = new Image()
-                                imgElement.crossOrigin = 'anonymous'
-                                imgElement.src = await data.blob().then((b) => new Promise((resolve, reject) => {
-                                    const reader = new FileReader()
-                                    reader.onload = () => resolve(reader.result as string)
-                                    reader.onerror = reject
-                                    reader.readAsDataURL(b)
-                                }))
-                                await new Promise((resolve) => {
-                                    imgElement.onload = resolve
-                                })
-                                canvas.width = imgElement.width
-                                canvas.height = imgElement.height
-                                ctx.drawImage(imgElement, 0, 0)
-                                const dataURL = canvas.toDataURL('image/jpeg', 0.6)
-                                img.setAttribute('src', dataURL)
-                            }
+                            const embedded = await clipboardImage(url, 0.6)
+                            if (embedded) img.setAttribute('src', embedded)
                         } catch (error) {
-                            console.error('Image error:', error)
+                            console.warn('Could not embed message image', error)
                         }
                     }
-                }
-
-                let iconDataUrl = ''
-                let hasValidImage = false
-                
-                try {
-                    const iconImage = (await getFileSrc(DBState.db.characters[selIdState.selId].image ?? '')) ?? ''
-                    
-                    if(iconImage && (iconImage.startsWith('http://asset.localhost') || iconImage.startsWith('https://asset.localhost') || iconImage.startsWith('https://sv.risuai') || iconImage.startsWith('data:') || iconImage.startsWith('http') || iconImage.startsWith('/'))){
-                        if(iconImage.startsWith('data:')){
-                            iconDataUrl = iconImage
-                            hasValidImage = true
-                        } else {
-                            const data = await fetch(iconImage)
-                            if (data.ok) {
-                                const canvas = document.createElement('canvas')
-                                const ctx = canvas.getContext('2d')
-                                const img = new Image()
-                                img.crossOrigin = 'anonymous'
-                                img.src = await data.blob().then((b) => new Promise((resolve, reject) => {
-                                    const reader = new FileReader()
-                                    reader.onload = () => resolve(reader.result as string)
-                                    reader.onerror = reject
-                                    reader.readAsDataURL(b)
-                                }))
-                                await new Promise((resolve, reject) => {
-                                    img.onload = () => {
-                                        canvas.width = img.width
-                                        canvas.height = img.height
-                                        ctx.drawImage(img, 0, 0)
-                                        iconDataUrl = canvas.toDataURL('image/jpeg', 0.9)
-                                        hasValidImage = true
-                                        resolve(true)
-                                    }
-                                    img.onerror = () => {
-                                        hasValidImage = false
-                                        resolve(false)
-                                    }
-                                })
-                            }
-                        }
-                    }
-                } catch (error) {
-                    console.error('Icon error:', error)
-                    hasValidImage = false
                 }
 
                 const isUserMessage = role === 'user'
                 const displayName = isUserMessage ? getUserName() : name
                 const modelInfo = messageGenerationInfo ? capitalize(getModelInfo(messageGenerationInfo.model).shortName) : (isUserMessage ? 'User' : 'AI')
-                
-                let finalIconDataUrl = iconDataUrl
-                let finalHasValidImage = hasValidImage
-                
-                if (isUserMessage) {
-                    finalHasValidImage = false
-                    const userIcon = getUserIcon()
-                    if (userIcon) {
-                        try {
-                            const userIconSrc = await getFileSrc(userIcon)
-                            if (userIconSrc && (userIconSrc.startsWith('http://asset.localhost') || userIconSrc.startsWith('https://asset.localhost') || userIconSrc.startsWith('https://sv.risuai') || userIconSrc.startsWith('data:') || userIconSrc.startsWith('http') || userIconSrc.startsWith('/'))) {
-                                if (userIconSrc.startsWith('data:')) {
-                                    finalIconDataUrl = userIconSrc
-                                    finalHasValidImage = true
-                                } else {
-                                    const data = await fetch(userIconSrc)
-                                    if (data.ok) {
-                                        const canvas = document.createElement('canvas')
-                                        const ctx = canvas.getContext('2d')
-                                        const img = new Image()
-                                        img.crossOrigin = 'anonymous'
-                                        img.src = await data.blob().then((b) => new Promise((resolve, reject) => {
-                                            const reader = new FileReader()
-                                            reader.onload = () => resolve(reader.result as string)
-                                            reader.onerror = reject
-                                            reader.readAsDataURL(b)
-                                        }))
-                                        await new Promise((resolve, reject) => {
-                                            img.onload = () => {
-                                                canvas.width = img.width
-                                                canvas.height = img.height
-                                                ctx.drawImage(img, 0, 0)
-                                                finalIconDataUrl = canvas.toDataURL('image/jpeg', 0.9)
-                                                finalHasValidImage = true
-                                                resolve(true)
-                                            }
-                                            img.onerror = () => {
-                                                finalHasValidImage = false
-                                                resolve(false)
-                                            }
-                                        })
-                                    }
-                                }
-                            }
-                        } catch (error) {
-                            console.error('User icon error:', error)
-                            finalHasValidImage = false
-                        }
+                const icon = isUserMessage ? getUserIcon() : getCurrentCharacter()?.image
+                let finalIconDataUrl = ''
+                if (icon && !DBState.db.hideAllImages) {
+                    try {
+                        const src = await getFileSrc(icon)
+                        finalIconDataUrl = src?.startsWith('data:image/') ? src : await clipboardImage(src, 0.9)
+                    } catch (error) {
+                        console.warn('Could not embed profile image', error)
                     }
                 }
-                
+
                 const html = `<div style="font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: ${root.style.getPropertyValue('--risu-theme-textcolor')}; line-height: 1.6; max-width: 600px; margin: 1rem auto; background: ${root.style.getPropertyValue('--risu-theme-bgcolor')}; border-radius: 12px; box-shadow: 0px 4px 12px rgba(0,0,0,0.15); overflow: hidden;">
 <div style="padding: 20px;">
 <div style="display: flex; flex-direction: column; align-items: center; margin-bottom: 1rem; text-align: center;">
-    ${finalHasValidImage ? `<img style="width: 80px; height: 80px; border-radius: 50%; border: 3px solid ${root.style.getPropertyValue('--risu-theme-darkborderc')}; margin-bottom: 0.75rem; object-fit: cover;" src="${finalIconDataUrl}" alt="profile">` : ''}
+    ${finalIconDataUrl ? `<img style="width: 80px; height: 80px; border-radius: 50%; border: 3px solid ${root.style.getPropertyValue('--risu-theme-darkborderc')}; margin-bottom: 0.75rem; object-fit: cover;" src="${finalIconDataUrl}" alt="profile">` : ''}
     <h3 style="color: ${root.style.getPropertyValue('--risu-theme-textcolor')}; font-weight: 600; font-size: 1.5rem; margin: 0 0 0.5rem 0;">${displayName}</h3>
     ${!isUserMessage ? `<span style="display: inline-block; border-radius: 16px; font-size: 0.8rem; padding: 0.25rem 0.75rem; background: ${root.style.getPropertyValue('--risu-theme-darkbg')}; color: ${root.style.getPropertyValue('--risu-theme-textcolor')}; border: 1px solid ${root.style.getPropertyValue('--risu-theme-darkborderc')};">${modelInfo}</span>` : ''}
 </div>
@@ -932,9 +824,6 @@
             }
             catch (e) {
                 alertClear()
-                window.navigator.clipboard.writeText(copyText).then(() => {
-                    setStatusMessage(language.copied)
-                })
             }
         }
         window.navigator.clipboard.writeText(copyText).then(() => {

@@ -26,7 +26,6 @@ vi.mock('src/lang', () => ({ language: {} }))
 vi.mock('../util', () => ({ selectSingleFile: vi.fn() }))
 
 vi.mock('../parser/parser.svelte', () => ({
-  assetRegex: /{{(raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source)::(.+?)}}/gms,
   risuChatParser: (data: string) => data,
 }))
 
@@ -101,6 +100,18 @@ describe('dynamic assets without regex scripts', () => {
     expect(result.data).toBe('{{img::smiling}}')
     expect(hypa.addText).not.toHaveBeenCalled()
     expect(hypa.similaritySearch).not.toHaveBeenCalled()
+  })
+
+  test('empty tags and normalized asset names are not replaced by a similarity search', async () => {
+    const char = makeChar()
+    char.additionalAssets.push(['노을'.normalize('NFD'), 'assets/sunset.png', 'png'])
+    const data = '{{img::}}{{img::  }}{{IMG:: SMILING }}{{image::노을}}'
+    hypa.similaritySearch.mockResolvedValue(['crying'])
+
+    const result = await processScriptFull(char, data, 'editoutput')
+
+    expect(result.data).toBe(data)
+    expect(hypa.addText).not.toHaveBeenCalled()
   })
 
   test('unknown tags embed the asset names once, before the first search', async () => {

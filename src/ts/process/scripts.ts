@@ -5,7 +5,8 @@ import { downloadFile } from "../globalApi.svelte";
 import { alertError, alertNormal } from "../alert";
 import { language } from "src/lang";
 import { selectSingleFile } from "../util";
-import { assetRegex, type CbsConditions, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
+import { type CbsConditions, risuChatParser as risuChatParserOrg, type simpleCharacterArgument } from "../parser/parser.svelte";
+import { assetRegex, normalizeAssetName } from "../parser/assetNames";
 import { getModuleAssets, getModuleRegexScripts } from "./modules";
 import { HypaProcesser } from "./memory/hypamemory";
 import { runLuaEditTrigger } from "./scriptings";
@@ -394,17 +395,25 @@ export async function processScriptFull(char:character|groupChat|simpleCharacter
         const processer = new HypaProcesser()
         //embed the asset names only when a tag needs a new match, so a reply without one never touches the embedding model
         let assetsEmbedded = false
+        let normalizedNames: Set<string>
         const matches = data.matchAll(assetRegex)
 
         for(const match of matches){
-            const type = match[1]
+            const type = match[1].toLowerCase()
             const assetName = match[2]
             const cacheKey = char.chaId + '::' + assetName
             if(type !== 'emotion' && type !== 'source'){
+                const name = normalizeAssetName(assetName)
+                if(!name || assetNames.includes(assetName)) continue
+                if(!normalizedNames){
+                    normalizedNames = new Set()
+                    for(const candidate of assetNames) normalizedNames.add(normalizeAssetName(candidate))
+                }
+                if(normalizedNames.has(name)) continue
                 if(bestMatchCache.has(cacheKey)){
                     data = data.replaceAll(match[0], `{{${type}::${bestMatchCache.get(cacheKey)}}}`)
                 }
-                else if(!assetNames.includes(assetName)){
+                else{
                     if(!assetsEmbedded){
                         await processer.addText(assetNames)
                         assetsEmbedded = true

@@ -5,6 +5,7 @@ import { language } from "../lang";
 import { checkNullish, findCharacterbyId, findCharacterIndexbyId, getUserName, selectMultipleFile, selectSingleFile } from "./util";
 import { v4 as uuidv4, v4 } from 'uuid';
 import { getImageType } from "./media";
+import { canvasToBlob } from "./media/compressImage/canvas";
 import { DBState, MobileGUIStack, MobileSideBar, OpenRealmStore, selectedCharID } from "./stores.svelte";
 import { AppendableBuffer, changeChatTo, checkCharOrder, downloadFile, getFileSrc, requiresFullEncoderReload } from "./globalApi.svelte";
 import { updateInlayScreen } from "./process/inlayScreen";
@@ -69,6 +70,7 @@ export async function getCharImage(loc:string, type:'plain'|'css'|'contain'|'lgc
         return null
     }
     const filesrc = await getFileSrc(loc)
+    if (!filesrc) return type === 'plain' ? '/none.webp' : ''
     if(type === 'plain'){
         return filesrc
     }
@@ -720,48 +722,33 @@ export function createBlankChar():character{
 
 
 export async function makeGroupImage() {
+    const group = DBState.db.characters[get(selectedCharID)]
+    if (group?.type !== 'group' || DBState.db.hideAllImages) return
     try {
         alertStore.set({
             type: 'wait',
             msg: `Loading..`
         })
-        const db = getDatabase()
-        const charID = get(selectedCharID)
-        const group = db.characters[charID]
-        if(group.type !== 'group'){
-            return
-        }
-    
-        const imageUrls = await Promise.all(group.characters.map((v) => {
-            return getCharImage(findCharacterbyId(v).image, 'plain')
+        // Promise.all keeps the member order even when files finish out of order.
+        const images = await Promise.all(group.characters.map(async id => {
+            const url = await getCharImage(findCharacterbyId(id)?.image, 'plain')
+            if (!url) return null
+            const image = new Image()
+            image.crossOrigin = 'anonymous'
+            image.src = url
+            try {
+                await image.decode()
+                return image
+            } catch {
+                return null
+            }
         }))
-    
-        
-    
-        const canvas = document.createElement("canvas");
-        canvas.width = 256
-        canvas.height = 256
-        const ctx = canvas.getContext("2d");
-      
-        // Load the images
-        const images = [];
-        let loadedImages = 0;
-      
-        await Promise.all(
-            imageUrls.map(
-            (url) =>
-                new Promise<void>((resolve) => {
-                    const img = new Image();
-                    img.crossOrigin="anonymous"
-                    img.onload = () => {
-                        images.push(img);
-                        resolve();
-                    };
-                    img.src = url;
-                })
-            )
-        );
-      
+        if (!images.some(Boolean)) throw new Error(language.noImages)
+
+        const canvas = document.createElement("canvas")
+        canvas.width = canvas.height = 256
+        const ctx = canvas.getContext("2d")
+        if (!ctx) throw new Error('Unable to get 2D context')
         // Calculate dimensions and draw the grid
         const numImages = images.length;
         const numCols = Math.ceil(Math.sqrt(images.length));
@@ -773,6 +760,7 @@ export async function makeGroupImage() {
           for (let col = 0; col < numCols; col++) {
             const index = row * numCols + col;
             if (index >= numImages) break;
+            if (!images[index]) continue
             ctx.drawImage(
               images[index],
               col * cellWidth,
@@ -783,11 +771,10 @@ export async function makeGroupImage() {
           }
         }
       
-        // Return the image URI
-    
-        const uri = canvas.toDataURL()
-        canvas.remove()
-        db.characters[charID].image = await saveImage(dataURLtoBuffer(uri));
+        const blob = await canvasToBlob(canvas, 'image/png')
+        canvas.width = 0
+        if (!blob) throw new Error('Could not encode group image')
+        group.image = await saveImage(new Uint8Array(await blob.arrayBuffer()))
         alertStore.set({
             type: 'none',
             msg: ''
@@ -795,15 +782,6 @@ export async function makeGroupImage() {
     } catch (error) {
         alertError(error)
     }
-}
-
-function dataURLtoBuffer(string:string){
-    const regex = /^data:.+\/(.+);base64,(.*)$/;
-
-    const matches = string.match(regex);
-    const ext = matches[1];
-    const data = matches[2];
-    return Buffer.from(data, 'base64');
 }
 
 function blankRoom(name: string): Chat {

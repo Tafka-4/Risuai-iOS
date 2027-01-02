@@ -3,6 +3,7 @@ import { isSharedServer } from "../../platform";
 import { sharedInlays } from "../../storage/sharedInlays";
 import { v4 } from "uuid";
 import { getImageType } from "src/ts/media";
+import { canvasToBlob, withImageCanvas, withImageSource } from "../../media/compressImage/canvas";
 import { getDatabase, type InlayImageFormat, type InlayImageQuality } from "../../storage/database.svelte";
 import { getModelInfo, LLMFlags, LLMFormat } from "src/ts/model/modellist";
 import { asBuffer } from "../../util";
@@ -65,14 +66,7 @@ export async function postInlayAsset(img: {
     const extension = img.name.split('.').at(-1)?.toLowerCase()
 
     if(inlayImageExts.includes(extension)){
-        const imgObj = new Image()
-        imgObj.src = URL.createObjectURL(new Blob([asBuffer(img.data)], {type: `image/${extension}`}))
-
-        return await writeInlayImage(imgObj, {
-            name: img.name,
-            ext: extension,
-            sourceData: img.data
-        })
+        return createInlayFromData(img.data, img.name)
     }
 
     const now = Date.now()
@@ -114,34 +108,41 @@ export async function writeInlayImage(
     imgObj:HTMLImageElement,
     arg:{name?:string, ext?:string, id?:string, sourceData?:Uint8Array | string} = {}
 ) {
-    let drawHeight = 0
-    let drawWidth = 0
-    let wasResized = false
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    await new Promise((resolve) => {
-        imgObj.onload = () => {
-            drawHeight = imgObj.height
-            drawWidth = imgObj.width
+    try {
+        await imgObj.decode()
+    } catch (cause) {
+        throw new Error('Failed to decode inlay image data', { cause })
+    }
 
-            // resize image to fit inlay, if total pixels exceed 1024*1024
-            const maxPixels = 1024 * 1024
-            const currentPixels = drawHeight * drawWidth
-            
-            if(currentPixels > maxPixels){
-                const scaleFactor = Math.sqrt(maxPixels / currentPixels)
-                drawWidth = Math.floor(drawWidth * scaleFactor)
-                drawHeight = Math.floor(drawHeight * scaleFactor)
-                wasResized = true
-            }
+    const { naturalWidth, naturalHeight } = imgObj
+    const maxPixels = 1024 * 1024
+    const currentPixels = naturalWidth * naturalHeight
+    const wasResized = currentPixels > maxPixels
+    const scale = wasResized ? Math.sqrt(maxPixels / currentPixels) : 1
+    const drawWidth = Math.max(1, Math.floor(naturalWidth * scale))
+    const drawHeight = Math.max(1, Math.floor(naturalHeight * scale))
+    const source = arg.sourceData ?? imgObj.src
+    const { imageBlob, actualFormat } = await withImageCanvas(imgObj, drawWidth, drawHeight, ctx =>
+        encodeInlayImage(ctx, source, wasResized)
+    )
 
-            canvas.width = drawWidth
-            canvas.height = drawHeight
-            ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
-            resolve(null)
-        }
+    const imgid = arg.id ?? v4()
+    await inlayStorage.setItem(imgid, {
+        created: Date.now(),
+        name: arg.name ?? imgid,
+        data: imageBlob,
+        ext: actualFormat,
+        height: drawHeight,
+        width: drawWidth,
+        type: 'image'
     })
 
+    return imgid
+}
+
+async function encodeInlayImage(ctx: CanvasRenderingContext2D, source: Uint8Array | string, wasResized: boolean) {
+    const { canvas } = ctx
+    const { width: drawWidth, height: drawHeight } = canvas
     const db = getDatabase()
     const targetFormat: InlayImageFormat = db?.inlayImageFormat ?? 'png'
     const qualityPreset: InlayImageQuality = db?.inlayImageQuality ?? 'balanced'
@@ -150,29 +151,24 @@ export async function writeInlayImage(
 
     let metadata: ExtractedImageMetadata | null = null
     if(preserveMetadata){
-        let sourceBytes: Uint8Array | null = null
-        if(arg.sourceData instanceof Uint8Array){
-            sourceBytes = arg.sourceData
-        } else if(typeof arg.sourceData === 'string'){
-            sourceBytes = dataUriToUint8Array(arg.sourceData)
-        } else if(typeof imgObj.src === 'string'){
-            sourceBytes = dataUriToUint8Array(imgObj.src)
-        }
+        const sourceBytes = typeof source === 'string' ? dataUriToUint8Array(source) : source
         if(sourceBytes){
             metadata = extractMetadataFromBytes(sourceBytes)
         }
     }
 
-    let hasRealTransparency = false
+    // JPEG is only safe if pixel readback confirms that there is no real transparency.
+    let hasRealTransparency = true
     let hasStealthLikeAlpha = false
 
     const needsPixelInspection =
         targetFormat !== 'png' || (preserveMetadata && !wasResized && !hasMetadata(metadata))
 
-    if(needsPixelInspection && typeof ctx?.getImageData === 'function' && drawWidth > 0 && drawHeight > 0){
+    if(needsPixelInspection){
         try {
             const imageData = ctx.getImageData(0, 0, drawWidth, drawHeight)
             const pixels = imageData.data
+            hasRealTransparency = false
             for(let i = 3; i < pixels.length; i += 4){
                 const a = pixels[i]
                 if(a < STEALTH_ALPHA_MIN){
@@ -204,44 +200,29 @@ export async function writeInlayImage(
         }
     }
 
-    const toBlob = (mime: string, q?: number) =>
-        new Promise<Blob | null>((resolve) => {
-            if(q === undefined){
-                canvas.toBlob(resolve, mime)
-            } else {
-                canvas.toBlob(resolve, mime, q)
-            }
-        })
-
     let actualFormat: InlayImageFormat = 'png'
     let imageBlob: Blob | null = null
 
     if(targetFormat === 'webp'){
-        const webpBlob = await toBlob('image/webp', quality)
-        if(webpBlob && webpBlob.type === 'image/webp'){
-            imageBlob = webpBlob
+        imageBlob = await canvasToBlob(canvas, 'image/webp', quality)
+        if(imageBlob?.type === 'image/webp'){
             actualFormat = 'webp'
-        } else if(!hasRealTransparency){
-            const jpegBlob = await toBlob('image/jpeg', quality)
-            if(jpegBlob && jpegBlob.type === 'image/jpeg'){
-                imageBlob = jpegBlob
-                actualFormat = 'jpeg'
-            }
         }
-    } else if(targetFormat === 'jpeg' && !hasRealTransparency){
-        const jpegBlob = await toBlob('image/jpeg', quality)
-        if(jpegBlob && jpegBlob.type === 'image/jpeg'){
+    }
+
+    if(targetFormat !== 'png' && actualFormat !== 'webp' && !hasRealTransparency){
+        const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', quality)
+        if(jpegBlob?.type === 'image/jpeg'){
             imageBlob = jpegBlob
             actualFormat = 'jpeg'
         }
     }
 
-    if(!imageBlob){
-        imageBlob = await toBlob('image/png')
-        actualFormat = 'png'
-    }
+    // Reuse WebKit's PNG fallback rather than encoding a transparent image twice.
+    imageBlob ??= await canvasToBlob(canvas, 'image/png')
+    if(!imageBlob) throw new Error('Failed to encode inlay image')
 
-    if(preserveMetadata && imageBlob && hasMetadata(metadata)){
+    if(preserveMetadata && hasMetadata(metadata)){
         try {
             const encodedBytes = new Uint8Array(await imageBlob.arrayBuffer())
             const withMeta = injectMetadataIntoImage(
@@ -259,54 +240,22 @@ export async function writeInlayImage(
         }
     }
 
-    const now = Date.now()
-    const imgid = arg.id ?? v4()
-
-    await inlayStorage.setItem(imgid, {
-        created: now,
-        name: arg.name ?? imgid,
-        data: imageBlob,
-        ext: actualFormat,
-        height: drawHeight,
-        width: drawWidth,
-        type: 'image'
-    })
-
-    return `${imgid}`
+    return { imageBlob, actualFormat }
 }
 
-export async function createInlayFromData(data: Uint8Array | string, name?: string) {
+export async function createInlayFromData(data: Uint8Array | string, name?: string, id?: string) {
+    const options = { name, id, sourceData: data }
     if(typeof data === 'string'){
-        //reject remote URLs so plugins can't bypass nativeFetch's URL restrictions
+        // Reject remote URLs so plugins can't bypass nativeFetch's URL restrictions.
         if(!data.startsWith('data:')){
             throw new Error('String input must be an image data URI')
         }
-        return await writeInlayImageFromSrc(data, name, data)
+        const image = new Image()
+        image.src = data
+        return writeInlayImage(image, options)
     }
 
-    //mime is only a hint; undecodable bytes reject via onerror in writeInlayImageFromSrc
-    const imageType = getImageType(data)
-    const mimeType = imageType === 'Unknown' ? 'application/octet-stream' : `image/${imageType.toLowerCase()}`
-
-    const src = URL.createObjectURL(new Blob([asBuffer(data)], {type: mimeType}))
-    try {
-        return await writeInlayImageFromSrc(src, name, data)
-    } finally {
-        URL.revokeObjectURL(src)
-    }
-}
-
-function writeInlayImageFromSrc(src: string, name?: string, sourceData?: Uint8Array | string): Promise<string> {
-    const imgObj = new Image()
-
-    return new Promise((resolve, reject) => {
-        //writeInlayImage only waits for onload; reject undecodable input via onerror
-        imgObj.onerror = () => {
-            reject(new Error('Failed to decode inlay image data'))
-        }
-        imgObj.src = src
-        writeInlayImage(imgObj, { name, sourceData }).then(resolve, reject)
-    })
+    return withImageSource(data, getImageType(data), image => writeInlayImage(image, options))
 }
 
 export type InlaySignature = {
@@ -414,20 +363,17 @@ export function supportsInlayImage(){
 }
 
 export async function reencodeImage(img:Uint8Array){
-    if(getImageType(img) === 'PNG'){
+    const type = getImageType(img)
+    if(type === 'PNG'){
         return img
     }
-    const canvas = document.createElement('canvas')
-    const imgObj = new Image()
-    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/png`}))
-    await imgObj.decode()
-    let drawHeight = imgObj.height
-    let drawWidth = imgObj.width
-    canvas.width = drawWidth
-    canvas.height = drawHeight
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(imgObj, 0, 0, drawWidth, drawHeight)
-    const b64 = canvas.toDataURL('image/png').split(',')[1]
-    const b = Buffer.from(b64, 'base64')
-    return b
+
+    return withImageSource(img, type, async image => {
+        await image.decode()
+        return withImageCanvas(image, image.naturalWidth, image.naturalHeight, async ctx => {
+            const png = await canvasToBlob(ctx.canvas, 'image/png')
+            if(!png) throw new Error('Failed to encode PNG image')
+            return Buffer.from(await png.arrayBuffer())
+        })
+    })
 }

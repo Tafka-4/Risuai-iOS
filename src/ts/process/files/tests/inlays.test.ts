@@ -9,6 +9,7 @@ import {
     getInlayAssetBlob,
     listInlayAssets,
     postInlayAsset,
+    reencodeImage,
     removeInlayAsset,
     saveInlayedSignature,
     setInlayAsset,
@@ -19,6 +20,7 @@ import {
 
 // happy-dom canvas getContext returns null
 const fakeCtx: {
+    canvas?: HTMLCanvasElement
     drawImage: ReturnType<typeof vi.fn>
     getImageData?: ReturnType<typeof vi.fn>
     putImageData?: ReturnType<typeof vi.fn>
@@ -35,8 +37,11 @@ const origCreateElement = document.createElement.bind(document)
 vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: any) => {
     const el = origCreateElement(tag, options)
     if (tag === 'canvas') {
-        ;(el as HTMLCanvasElement).getContext = (() => fakeCtx) as any
-        ;(el as HTMLCanvasElement).toBlob = toBlobSpy as any
+        Object.defineProperty(el, 'getContext', { value: () => {
+            fakeCtx.canvas = el as HTMLCanvasElement
+            return fakeCtx
+        } })
+        ;(el as HTMLCanvasElement).toBlob = toBlobSpy
     }
     return el
 })
@@ -95,16 +100,9 @@ const allSupportedExts = [...supportedAudioExts, ...supportedVideoExts, ...suppo
 
 function makeImage(w: number, h: number): HTMLImageElement {
     const img = new Image()
-    Object.defineProperty(img, 'width', { get: () => w })
-    Object.defineProperty(img, 'height', { get: () => h })
-    Object.defineProperty(img, 'onload', {
-        set(fn: () => void) {
-            fn?.()
-        },
-        get() {
-            return null
-        },
-    })
+    Object.defineProperty(img, 'naturalWidth', { get: () => w })
+    Object.defineProperty(img, 'naturalHeight', { get: () => h })
+    img.decode = async () => {}
     return img
 }
 
@@ -495,9 +493,37 @@ describe('writeInlayImage', () => {
         await writeInlayImage(imgObj, { id: 'transparent-png' })
 
         expect(toBlobSpy).toHaveBeenCalledTimes(1)
-        expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/png')
         const stored = store.get('transparent-png') as InlayAsset
         expect(stored.ext).toBe('png')
+        expect((stored.data as Blob).type).toBe('image/png')
+    })
+
+    test('keeps the transparent PNG returned by a WebKit WebP fallback', async () => {
+        vi.mocked(getDatabase, { partial: true }).mockReturnValue({ inlayImageFormat: 'webp' })
+        fakeCtx.getImageData = vi.fn(() => ({ data: new Uint8ClampedArray([10, 20, 30, 0]) }))
+        const png = new Blob(['transparent'], { type: 'image/png' })
+        toBlobHandler = cb => cb(png)
+        await writeInlayImage(makeImage(1, 1), { id: 'alpha' })
+        expect(store.get('alpha')).toMatchObject({ ext: 'png', data: png })
+        expect(toBlobSpy).toHaveBeenCalledTimes(1)
+    })
+
+    test('does not discard alpha when canvas readback fails', async () => {
+        vi.mocked(getDatabase, { partial: true }).mockReturnValue({ inlayImageFormat: 'jpeg' })
+        fakeCtx.getImageData = vi.fn(() => { throw new Error('Readback failed') })
+        toBlobHandler = (cb, type) => cb(new Blob(['encoded'], { type }))
+        await writeInlayImage(makeImage(1, 1), { id: 'unreadable' })
+        expect(store.get('unreadable')).toMatchObject({ ext: 'png' })
+    })
+
+    test('rejects draw failures and does not replace an existing inlay with null output', async () => {
+        const existing = new Blob(['existing'])
+        store.set('existing', existing)
+        fakeCtx.drawImage.mockImplementationOnce(() => { throw new Error('Draw failed') })
+        await expect(writeInlayImage(makeImage(1, 1), { id: 'existing' })).rejects.toThrow('Draw failed')
+        toBlobHandler = cb => cb(null)
+        await expect(writeInlayImage(makeImage(1, 1), { id: 'existing' })).rejects.toThrow(/encode/)
+        expect(store.get('existing')).toBe(existing)
     })
 
     test('output pixels never exceed 1024 * 1024', async () => {
@@ -552,22 +578,12 @@ describe('writeInlayImage', () => {
 })
 
 describe('createInlayFromData', () => {
-    // happy-dom does not load images, so onload/onerror never fire naturally
     class FakeImage {
-        onload: (() => void) | null = null
-        onerror: (() => void) | null = null
-        width = 200
-        height = 100
-        #src = ''
-        get src() {
-            return this.#src
-        }
-        set src(value: string) {
-            this.#src = value
-            queueMicrotask(() => {
-                if (value.includes('bad-image')) this.onerror?.()
-                else this.onload?.()
-            })
+        naturalWidth = 200
+        naturalHeight = 100
+        src = ''
+        async decode() {
+            if (this.src.includes('bad-image')) throw new Error('Invalid image')
         }
     }
 
@@ -584,6 +600,39 @@ describe('createInlayFromData', () => {
         vi.unstubAllGlobals()
         URL.createObjectURL = origCreateObjectURL
         URL.revokeObjectURL = origRevokeObjectURL
+    })
+
+    test('reads attachment MIME from its contents and releases the source on success and failure', async () => {
+        vi.mocked(getImageType).mockReturnValue('JPEG')
+        const file = { name: 'photo.png', data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) }
+        const id = await postInlayAsset(file)
+        expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }))
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fake-url')
+        expect(store.get(id!)).toMatchObject({ name: 'photo.png', ext: 'png' })
+
+        vi.mocked(URL.createObjectURL).mockReturnValue('blob:bad-image')
+        await expect(postInlayAsset(file)).rejects.toThrow(/Failed to decode/)
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:bad-image')
+    })
+
+    test('keeps a supplied storage id instead of generating a new one', async () => {
+        vi.mocked(getImageType).mockReturnValue('PNG')
+        const id = await createInlayFromData(new Uint8Array([137, 80]), 'profile.png', 'profile-id')
+        expect(id).toBe('profile-id')
+        expect(store.get(id)).toMatchObject({ name: 'profile.png', type: 'image' })
+    })
+
+    test('reencodes a WebP source as PNG and releases its URL even if encoding fails', async () => {
+        vi.mocked(getImageType).mockReturnValue('WEBP')
+        const data = new Uint8Array([82, 73, 70, 70])
+        toBlobHandler = (cb, type) => cb(new Blob([type ?? ''], { type }))
+        expect(await reencodeImage(data)).toEqual(Buffer.from('image/png'))
+        expect(URL.createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/webp' }))
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fake-url')
+
+        toBlobHandler = cb => cb(null)
+        await expect(reencodeImage(data)).rejects.toThrow(/encode PNG/)
+        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
     })
 
     test('creates an image inlay from a data URI string', async () => {

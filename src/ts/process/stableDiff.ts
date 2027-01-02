@@ -7,6 +7,8 @@ import { fetchNative, globalFetch, readImage } from "../globalApi.svelte"
 import { CharEmotion } from "../stores.svelte"
 import type { OpenAIChat } from "./index.svelte"
 import { processZip } from "./processzip"
+import { getImageType } from "../media/imageType"
+import { canvasToBlob } from "../media/compressImage/canvas"
 import { keiServerURL } from "../kei/kei"
 import random from "lodash/random"
 import { buildNAICharacterPrompts, naiEmphasis, type NAIImageGenOptions } from "./naiCharacterPrompts"
@@ -259,9 +261,8 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             (db.NAIImgModel.includes('nai-diffusion-4-5-full') || db.NAIImgModel.includes('nai-diffusion-4-5-curated'))
         ) {
             let base64img = ''
-            if(!db.NAIImgConfig.character_image || db.NAIImgConfig.character_image === ''){
-                const charimg = currentChar.image;
-                const img = await readImage(charimg)
+            if(!db.NAIImgConfig.character_image){
+                const img = currentChar.image ? await readImage(currentChar.image) : null
                 if (img) {
                     base64img = Buffer.from(img).toString('base64')
                 }
@@ -270,44 +271,29 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 base64img = db.NAIImgConfig.character_base64image;
             }
             
-            try {
-                const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d');
-                const imageObj = new Image();
-                
-                await new Promise<void>((resolve) => {
-                    imageObj.onload = () => resolve();
-                    imageObj.src = `data:image/png;base64,${base64img}`;
-                });
-                
-                canvas.width = 1472;
-                canvas.height = 1472;
-                
-                const scale = Math.min(1472 / imageObj.width, 1472 / imageObj.height);
-                const scaledWidth = Math.floor(imageObj.width * scale);
-                const scaledHeight = Math.floor(imageObj.height * scale);
-                
-                const x = (1472 - scaledWidth) / 2;
-                const y = (1472 - scaledHeight) / 2;
-                
-                ctx.fillStyle = 'black';
-                ctx.fillRect(0, 0, 1472, 1472);
-                
-                ctx.drawImage(imageObj, x, y, scaledWidth, scaledHeight);
-                
-                const blob = await new Promise<Blob>((resolve) => {
-                    canvas.toBlob(resolve, 'image/png');
-                });
-                
-                if (blob) {
-                    const arrayBuffer = await blob.arrayBuffer();
-                    base64img = Buffer.from(arrayBuffer).toString('base64');
-                }
-            } catch (error) {
-                console.warn('Image resize failed, using original:', error);
-            }
-            
             if(base64img){
+                try {
+                    const image = new Image()
+                    const type = getImageType(Buffer.from(base64img.slice(0, 16), 'base64'))
+                    const mime = type === 'Unknown' ? 'application/octet-stream' : `image/${type.toLowerCase()}`
+                    image.src = `data:${mime};base64,${base64img}`
+                    await image.decode()
+
+                    const canvas = document.createElement('canvas')
+                    canvas.width = canvas.height = 1472
+                    const ctx = canvas.getContext('2d')
+                    const scale = Math.min(1472 / image.naturalWidth, 1472 / image.naturalHeight)
+                    const width = Math.max(1, Math.floor(image.naturalWidth * scale))
+                    const height = Math.max(1, Math.floor(image.naturalHeight * scale))
+                    ctx.fillStyle = 'black'
+                    ctx.fillRect(0, 0, 1472, 1472)
+                    ctx.drawImage(image, (1472 - width) / 2, (1472 - height) / 2, width, height)
+                    const blob = await canvasToBlob(canvas, 'image/png')
+                    canvas.width = 0
+                    if (blob) base64img = Buffer.from(await blob.arrayBuffer()).toString('base64')
+                } catch (error) {
+                    console.warn('Image resize failed, using original:', error)
+                }
                 commonReq.body.parameters.director_reference_descriptions = [
                     {
                         caption: {
@@ -347,13 +333,11 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
                 reqlist.body.parameters.noise = db.NAIImgConfig.noise || 0;
             }
             
-            console.log({img2img:reqlist});
         }else{
 
             reqlist = commonReq;
             reqlist.body.action = 'generate';
 
-            console.log({nothing:reqlist});
            
         }
         try {

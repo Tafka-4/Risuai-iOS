@@ -3,6 +3,10 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { beforeAll, expect, test, vi } from 'vitest'
+import { getDatabase } from '../storage/database.svelte'
+import { getUserIcon } from '../util'
+import { readImage } from '../globalApi.svelte'
+import { createInlayFromData } from './files/inlays'
 
 vi.mock('../parser/parser.svelte', () => ({
   hasher: vi.fn(),
@@ -20,7 +24,6 @@ vi.mock('../alert', () => ({
 vi.mock('../globalApi.svelte', () => ({ fetchNative: vi.fn(), readImage: vi.fn() }))
 vi.mock('../tokenizer', () => ({ tokenize: vi.fn() }))
 vi.mock('../util', () => ({
-  asBuffer: vi.fn(),
   getPersonaPrompt: vi.fn(),
   getUserIcon: vi.fn(),
   getUserName: vi.fn(),
@@ -45,7 +48,7 @@ vi.mock('./modules', () => ({
   getModuleTriggers: vi.fn(() => []),
 }))
 
-vi.mock('./files/inlays', () => ({ getInlayAsset: vi.fn(), writeInlayImage: vi.fn() }))
+vi.mock('./files/inlays', () => ({ createInlayFromData: vi.fn(), getInlayAsset: vi.fn(), writeInlayImage: vi.fn() }))
 vi.mock('./lorebook.svelte', () => ({ loadLoreBookV3Prompt: vi.fn() }))
 vi.mock('./memory/hypamemory', () => ({ HypaProcesser: vi.fn() }))
 vi.mock('./request/request', () => ({ requestChatData: vi.fn() }))
@@ -286,6 +289,24 @@ test('runLuaEditTrigger leaves the character trigger objects untouched', async (
   expect(trigger).toEqual({ comment: '', type: 'manual', conditions: [], effect: [] })
 })
 
+test('Lua character and persona image tokens retain their asset ids', async () => {
+  vi.mocked(getDatabase, { partial: true, deep: true }).mockReturnValueOnce({ characters: [{ image: 'avatar.png' }] })
+  vi.mocked(getUserIcon).mockReturnValueOnce('persona.jpg')
+  vi.mocked(readImage).mockResolvedValue(new Uint8Array([137, 80]))
+  vi.mocked(createInlayFromData).mockImplementation(async (_bytes, name, id) => {
+    if (name !== id) throw new Error('Inlay names must match their asset ids')
+    return id!
+  })
+
+  const result = await runScripted(`
+    onStart = async(function(id)
+      return getCharacterImage(id) .. getPersonaImage(id)
+    end)
+  `, { mode: 'start' })
+
+  expect(result.res).toBe('{{inlayed::avatar.png}}{{inlayed::persona.jpg}}')
+})
+
 test('getCharacterFirstMessage returns alternate greetings by index', async () => {
   const { DBState } = await import('../stores.svelte')
   DBState.db = {
@@ -306,7 +327,6 @@ test('getCharacterFirstMessage returns alternate greetings by index', async () =
 })
 
 test('getCharacterLastMessage falls back to the greeting selected in the chat', async () => {
-  const { getDatabase } = await import('../storage/database.svelte')
   vi.mocked(getDatabase).mockReturnValue({
     characters: [{ firstMessage: 'first', alternateGreetings: ['alt 0', 'alt 1'] }],
   } as never)

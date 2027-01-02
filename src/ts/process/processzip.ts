@@ -1,10 +1,12 @@
 import { AppendableBuffer, saveAsset, type LocalWriter, type VirtualWriter } from "../globalApi.svelte";
 import * as fflate from "fflate";
 import { createSHA256 } from "hash-wasm";
-import { asBuffer, Semaphore, sleep } from "../util";
+import { Semaphore, sleep } from "../util";
 import { alertStore } from "../alert";
 import { hasher } from "../parser/parser.svelte";
 import { hubURL } from "../characterCards";
+import { getImageType } from "../media/imageType";
+import { canvasToBlob, withImageCanvas, withImageSource } from "../media/compressImage/canvas";
 
 // File size and chunk size constants
 const MAX_ASSET_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
@@ -26,23 +28,15 @@ export async function processZip(dataArray: Uint8Array): Promise<string> {
         });
     });
 
-    const imageFile = Object.keys(unzipped).find(fileName => /\.(jpg|jpeg|png)$/i.test(fileName));
-    if (imageFile) {
-        const imageData = unzipped[imageFile];
-        const blob = new Blob([asBuffer(imageData)], { type: 'image/png' });
-        const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-                const result = reader.result as string;
-                resolve(result);
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-        });
-        return base64;
-    } else {
-        throw new Error("No image found in ZIP file");
+    for (const fileName of Object.keys(unzipped)) {
+        if (!/\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(fileName)) continue
+        const bytes = unzipped[fileName]
+        const type = getImageType(bytes)
+        if (type !== 'Unknown') {
+            return `data:image/${type.toLowerCase()};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`
+        }
     }
+    throw new Error("No image found in ZIP file");
 }
 
 export class CharXWriter{
@@ -68,22 +62,12 @@ export class CharXWriter{
     }
 
     async writeJpeg(img: Uint8Array){
-        const canvas = document.createElement('canvas')
-        const ctx = canvas.getContext('2d')
-        if(!ctx){
-            return
-        }
-        const imgBlob = new Blob([asBuffer(img)], {type: 'image/jpeg'})
-        const imgURL = URL.createObjectURL(imgBlob)
-        const imgElement = document.createElement('img')
-        imgElement.src = imgURL
-        await imgElement.decode()
-        canvas.width = imgElement.width
-        canvas.height = imgElement.height
-        ctx.drawImage(imgElement, 0, 0)
-        const blob = await (new Promise((res:BlobCallback, rej) => {
-            canvas.toBlob(res, 'image/jpeg')
-        }))
+        const blob = await withImageSource(img, getImageType(img), async image => {
+            await image.decode()
+            return withImageCanvas(image, image.naturalWidth, image.naturalHeight,
+                ctx => canvasToBlob(ctx.canvas, 'image/jpeg'))
+        })
+        if (!blob) throw new Error('Could not encode CharX cover')
         const buf = await blob.arrayBuffer()
         this.apb.append(new Uint8Array(buf))
     }
@@ -108,7 +92,7 @@ export class CharXWriter{
         if(this.writeEnd){
             await this.writer.close()
         }
-        
+        return key
     }
 
     #sanitizeZipFilename(filename:string) {

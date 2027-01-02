@@ -2,11 +2,23 @@ import { getImageType } from './imageType'
 
 /** Concurrent renders of a module image share one read. A miss is not a permanent URL. */
 export function createWebAssetSource(read: (path: string) => Promise<Uint8Array>) {
-    const sources = new Map<string, Promise<string>>()
+    const pending = new Map<string, Promise<string>>()
+    // Keep first-visit fallback data bounded. A large card can contain thousands
+    // of files, and base64 strings otherwise stay alive after leaving the chat.
+    const fallback = new Map<string, string>()
+    const maxChars = 16 * 1024 * 1024
+    let chars = 0
+    let controller: ServiceWorker | null
 
-    async function load(path: string) {
-        // A registration doesn't mean the current page is controlled (notably on first visit).
-        const key = navigator.serviceWorker?.controller ? Buffer.from(path).toString('hex') : null
+    function forget(path: string) {
+        const previous = fallback.get(path)
+        if (previous) {
+            chars -= previous.length
+            fallback.delete(path)
+        }
+    }
+
+    async function load(path: string, key: string | null) {
         if (key) {
             try {
                 const check = await fetch(`/sw/check/${key}`)
@@ -38,19 +50,41 @@ export function createWebAssetSource(read: (path: string) => Promise<Uint8Array>
     }
 
     return {
-        get(path: string) {
-            const cached = sources.get(path)
-            if (cached) return cached
-            const pending = load(path).catch((error) => {
-                if (sources.get(path) === pending) sources.delete(path)
+        get(path: string): Promise<string> {
+            const current = pending.get(path)
+            if (current) return current
+
+            // The worker's cache can be evicted independently of the page (or
+            // cleared in another tab). Recheck it on the next render, not for
+            // every concurrent reference to the same asset.
+            const worker = navigator.serviceWorker?.controller
+            if (controller !== worker) {
+                fallback.clear()
+                chars = 0
+                controller = worker
+            }
+            const cached = fallback.get(path)
+            if (cached) return Promise.resolve(cached)
+            const key = worker ? Buffer.from(path).toString('hex') : null
+            const request = load(path, key).then(url => {
+                if (url.startsWith('data:') && url.length <= maxChars && controller === worker && pending.get(path) === request) {
+                    while (chars + url.length > maxChars) forget(fallback.keys().next().value)
+                    fallback.set(path, url)
+                    chars += url.length
+                }
+                return url
+            }, error => {
                 console.error(error)
                 return ''
+            }).finally(() => {
+                if (pending.get(path) === request) pending.delete(path)
             })
-            sources.set(path, pending)
-            return pending
+            pending.set(path, request)
+            return request
         },
         invalidate(path: string) {
-            sources.delete(path)
+            pending.delete(path)
+            forget(path)
         }
     }
 }

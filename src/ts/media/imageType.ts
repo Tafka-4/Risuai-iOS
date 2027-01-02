@@ -2,7 +2,8 @@ export type ImageType = 'JPEG' | 'PNG' | 'GIF' | 'BMP' | 'AVIF' | 'WEBP' | 'Unkn
 
 export function getImageType(arr: Uint8Array): ImageType {
     switch (true) {
-        case arr[0] === 0xff && arr[1] === 0xd8 && arr[arr.length - 2] === 0xff && arr[arr.length - 1] === 0xd9:
+        // JPEGs with appended metadata or a CharX archive need not end at EOI.
+        case arr[0] === 0xff && arr[1] === 0xd8 && (arr[2] === 0xff || (arr[arr.length - 2] === 0xff && arr[arr.length - 1] === 0xd9)):
             return 'JPEG'
         case arr[0] === 0x89 &&
             arr[1] === 0x50 &&
@@ -29,7 +30,7 @@ export function getImageType(arr: Uint8Array): ImageType {
             arr[8] === 0x61 &&
             arr[9] === 0x76 &&
             arr[10] === 0x69 &&
-            arr[11] === 0x66:
+            (arr[11] === 0x66 || arr[11] === 0x73): // avif or avis (sequence)
             return 'AVIF'
         case arr[0] === 0x52 &&
             arr[1] === 0x49 &&

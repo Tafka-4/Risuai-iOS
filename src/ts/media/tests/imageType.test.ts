@@ -7,6 +7,12 @@ test('should detect JPEG', () => {
     expect(getImageType(jpeg)).toBe('JPEG')
 })
 
+test('detects JPEG with an appended archive and AVIF sequences', () => {
+    expect(getImageType(Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9, 0x50, 0x4b))).toBe('JPEG')
+    expect(getImageType(Buffer.from('\0\0\0\x18ftypavis'))).toBe('AVIF')
+    expect(getImageType(Buffer.from('\0\0\0\x18ftypisom'))).toBe('Unknown')
+})
+
 test('should detect PNG', () => {
     // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

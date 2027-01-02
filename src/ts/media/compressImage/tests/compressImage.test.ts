@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { DBState } from '../../../stores.svelte'
 import { compressImage } from '../compressImage'
 
@@ -14,13 +14,37 @@ vi.mock(
         }) as typeof import('../../../stores.svelte'),
 )
 
-const doLossyCompressionMock = vi.fn()
-vi.mock(import('../lossyCompression'), () => ({
-    doLossyCompression: (...args: any[]) => doLossyCompressionMock(...args),
-}))
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-beforeEach(() => {
-    vi.clearAllMocks()
+function setupCanvas(alpha = 255) {
+    const image = { naturalWidth: 4000, naturalHeight: 2000, decode: vi.fn(async () => {}) }
+    vi.stubGlobal('Image', class {
+        constructor() {
+            return image
+        }
+    })
+    const createObjectURL = vi.fn(() => 'blob:source')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const canvas = document.createElement('canvas')
+    const ctx = {
+        canvas,
+        drawImage: vi.fn(),
+        getImageData: () => ({ data: new Uint8ClampedArray([12, 34, 56, alpha]) }),
+    }
+    const getContext = vi.fn(() => ctx)
+    Object.defineProperty(canvas, 'getContext', { value: getContext })
+    vi.spyOn(document, 'createElement').mockReturnValue(canvas)
+    canvas.toBlob = (cb, type) => {
+        const mime = type === 'image/webp' ? 'image/png' : type
+        cb(new Blob([`${mime}:${canvas.width}x${canvas.height}`], { type: mime }))
+    }
+    return { image, canvas, createObjectURL, revokeObjectURL }
+}
+
+afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
 })
 
 describe('imageCompression disabled', () => {
@@ -84,47 +108,55 @@ describe('imageCompression enabled', () => {
         expect(result).toBe(avifData)
     })
 
-    test('calls doLossyCompression for PNG', async () => {
-        const mockCompressed = Buffer.from([0x01, 0x02, 0x03])
-        doLossyCompressionMock.mockResolvedValue(mockCompressed)
-
-        const pngData = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-        const result = await compressImage(pngData)
-
-        expect(doLossyCompressionMock).toHaveBeenCalledWith(pngData)
-        expect(result).toBe(mockCompressed)
+    test('preserves translucent PNG pixels when WebKit cannot encode WebP', async () => {
+        setupCanvas(254)
+        expect(await compressImage(png)).toEqual(Buffer.from('image/png:3000x1500'))
     })
 
-    test('calls doLossyCompression for JPEG', async () => {
-        const mockCompressed = Buffer.from([0x01, 0x02, 0x03])
-        doLossyCompressionMock.mockResolvedValue(mockCompressed)
-
-        const jpegData = new Uint8Array([0xff, 0xd8, 0x00, 0x00, 0xff, 0xd9])
-        const result = await compressImage(jpegData)
-
-        expect(doLossyCompressionMock).toHaveBeenCalledWith(jpegData)
-        expect(result).toBe(mockCompressed)
+    test('keeps JPEG fallback for opaque PNGs', async () => {
+        setupCanvas()
+        expect(await compressImage(png)).toEqual(Buffer.from('image/jpeg:3000x1500'))
     })
 
-    test('calls doLossyCompression for GIF', async () => {
-        const mockCompressed = Buffer.from([0x01, 0x02, 0x03])
-        doLossyCompressionMock.mockResolvedValue(mockCompressed)
-
-        const gifData = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
-        const result = await compressImage(gifData)
-
-        expect(doLossyCompressionMock).toHaveBeenCalledWith(gifData)
-        expect(result).toBe(mockCompressed)
+    test('decodes JPEG with the correct MIME and keeps very thin images nonempty', async () => {
+        const { image, createObjectURL, revokeObjectURL } = setupCanvas()
+        image.naturalWidth = 1
+        image.naturalHeight = 9000
+        const jpeg = new Uint8Array([0xff, 0xd8, 0x00, 0x00, 0xff, 0xd9])
+        expect(await compressImage(jpeg)).toEqual(Buffer.from('image/jpeg:1x3000'))
+        expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg' }))
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:source')
     })
 
-    test('calls doLossyCompression for BMP', async () => {
-        const mockCompressed = Buffer.from([0x01, 0x02, 0x03])
-        doLossyCompressionMock.mockResolvedValue(mockCompressed)
+    test('rejects decode failures and releases the object URL', async () => {
+        const { image, revokeObjectURL } = setupCanvas()
+        image.decode.mockRejectedValueOnce(new Error('Invalid image data'))
+        await expect(compressImage(png)).rejects.toThrow('Invalid image data')
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:source')
+    })
 
-        const bmpData = new Uint8Array([0x42, 0x4d, 0x00, 0x00])
-        const result = await compressImage(bmpData)
+    test('rejects empty encoder output instead of writing a zero-byte asset', async () => {
+        const { canvas, revokeObjectURL } = setupCanvas()
+        canvas.toBlob = cb => cb(null)
+        await expect(compressImage(png)).rejects.toThrow(/encode/)
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:source')
+    })
 
-        expect(doLossyCompressionMock).toHaveBeenCalledWith(bmpData)
-        expect(result).toBe(mockCompressed)
+    test('preserves GIF animation instead of exporting a single frame', async () => {
+        const gifData = Buffer.from('47494638396101000100800000000000ffffff21f90400010000002c000000000100010000020244010021f90400010000002c00000000010001000002024c01003b', 'hex')
+        expect(await compressImage(gifData)).toBe(gifData)
+    })
+
+    test('keeps APNG when the animation control chunk precedes IDAT', async () => {
+        const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489000000086163544c000000020000000000000000', 'hex')
+        expect(await compressImage(png)).toBe(png)
+    })
+
+    test('encodes BMP as WebP when supported', async () => {
+        const { canvas, createObjectURL } = setupCanvas()
+        canvas.toBlob = (cb, type) => cb(new Blob([type ?? ''], { type }))
+        const bmp = new Uint8Array([0x42, 0x4d, 0x00, 0x00])
+        expect(await compressImage(bmp)).toEqual(Buffer.from('image/webp'))
+        expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/bmp' }))
     })
 })

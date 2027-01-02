@@ -1,4 +1,3 @@
-import { asBuffer } from 'src/ts/util';
 import { getChatVar, getGlobalChatVar, setChatVar } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
 import { LuaEngine, LuaFactory } from "wasmoon";
@@ -9,7 +8,7 @@ import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "
 import { HypaProcesser } from "./memory/hypamemory";
 import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
 import { isNAICharacterList } from "./naiCharacterPrompts";
-import { writeInlayImage, getInlayAsset } from "./files/inlays";
+import { createInlayFromData, writeInlayImage, getInlayAsset } from "./files/inlays";
 import type { OpenAIChat, MultiModal } from "./index.svelte";
 import { requestChatData, type StreamResponseChunk } from "./request/request";
 import { v4 } from "uuid";
@@ -445,12 +444,7 @@ export async function runScripted(code:string, arg:{
                     }
                     
                     const img = await readImage(character.image)
-                    const imgObj = new Image()
-                    const extention = character.image.split('.').at(-1)
-
-                    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
-
-                    const imgid = await writeInlayImage(imgObj, { name: character.image, ext: extention, id: character.image, sourceData: img })
+                    const imgid = await createInlayFromData(img, character.image, character.image)
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`
@@ -472,12 +466,7 @@ export async function runScripted(code:string, arg:{
                     }
 
                     const img = await readImage(icon)
-                    const imgObj = new Image()
-                    const extention = icon.split('.').at(-1)
-
-                    imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
-
-                    const imgid = await writeInlayImage(imgObj, { name: icon, ext: extention, id: icon, sourceData: img })
+                    const imgid = await createInlayFromData(img, icon, icon)
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`
