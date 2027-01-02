@@ -3,11 +3,11 @@ import markdownit from 'markdown-it'
 import { appVer, getCurrentCharacter, getDatabase, type Database, type character, type customscript, type groupChat, type triggerscript } from '../storage/database.svelte';
 import { DBState, selIdState } from '../stores.svelte';
 import { aiWatermarkingLawApplies, getFileSrc } from '../globalApi.svelte';
-import { isTauri, isNodeServer } from "src/ts/platform"
+import { isIOS, isTauri, isNodeServer } from "src/ts/platform"
 import { getChatVar, setChatVar, getGlobalChatVar } from './chatVar.svelte';
 import { processScriptFull } from '../process/scripts';
 import { get } from 'svelte/store';
-import css, { type CssAtRuleAST } from '@adobe/css-tools'
+import css, { CssTypes, type CssAtRuleAST } from '@adobe/css-tools'
 import { selectedCharID } from '../stores.svelte';
 import { calcString } from '../process/infunctions';
 import { findCharacterbyId, getPersonaPrompt, getUserIcon, getUserName, pickHashRand, replaceAsync} from '../util';
@@ -998,8 +998,27 @@ const chatSelector = cssSelectorParser(root => {
     })
 })
 
-function decodeStyleRule(rule:CssAtRuleAST){
+function decodeStyleRule(rule:CssAtRuleAST, fixBlend:boolean){
     if(rule.type === 'rule'){
+        // iOS WebKit can paint a multiply overlay as an opaque sheet above
+        // animated siblings. Composite the overlay, not the masked container.
+        if(fixBlend){
+            let multiply = false
+            for(const decl of rule.declarations){
+                if(decl.type !== 'declaration') continue
+                const prop = decl.property.toLowerCase()
+                if(prop === 'will-change'){
+                    multiply = false
+                    break
+                }
+                if(prop === 'mix-blend-mode'){
+                    multiply = /^multiply\s*(!\s*important)?$/i.test(decl.value)
+                }
+            }
+            if(multiply){
+                rule.declarations.push({ type: CssTypes.declaration, property: 'will-change', value: 'opacity' })
+            }
+        }
         for(let i=0;i<rule.selectors.length;i++){
             const selector = rule.selectors[i]
             if(selector){
@@ -1011,7 +1030,7 @@ function decodeStyleRule(rule:CssAtRuleAST){
         // All grouping rules, including @layer blocks and @starting-style.
         // Keyframe steps aren't selectors and live in a separate keyframes list.
         for(const child of rule.rules){
-            decodeStyleRule(child)
+            decodeStyleRule(child, fixBlend)
         }
     }
     else if(rule.type === 'import' && rule.import.startsWith('data:')){
@@ -1034,8 +1053,9 @@ function decodeStyleContent(hexText:string):{css?:string, fallback?:string}{
             text = risuChatParser(text)
         }
         const ast = css.parse(text)
+        const fixBlend = isIOS() && /mix-blend-mode/i.test(text)
         for(const rule of ast.stylesheet.rules){
-            decodeStyleRule(rule)
+            decodeStyleRule(rule, fixBlend)
             if(DBState.db?.hideAllImages){
                 hideStyleRuleImages(rule)
             }

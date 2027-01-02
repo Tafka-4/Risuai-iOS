@@ -107,6 +107,26 @@ describe('trimMarkdown style handling', () => {
         expect(css).toContain('@keyframes appear{from{opacity:0;}to{opacity:1;}}')
     })
 
+    it('composites iOS multiply overlays without disabling motion or overriding authored hints', async () => {
+        const input = `<style>@media (max-width:768px) {
+            .fog > b { background:white; mix-blend-mode:multiply }
+            .tint { will-change:transform; mix-blend-mode:multiply }
+            .actor { animation:breathe 3s infinite; mix-blend-mode:normal }
+        }</style>`
+        const render = async () => parse(await ParseMarkdown(input, null, 'back')).querySelector('style')!.textContent
+        const desktop = await render()
+        expect(desktop).toContain('background:white;mix-blend-mode:multiply;}')
+        const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone')
+        try {
+            const mobile = await render()
+            expect(mobile).toContain('background:white;mix-blend-mode:multiply;will-change:opacity;}')
+            expect(mobile).toContain('will-change:transform;mix-blend-mode:multiply;}')
+            expect(mobile).toContain('animation:breathe 3s infinite;mix-blend-mode:normal;}')
+        } finally {
+            ua.mockRestore()
+        }
+    })
+
     it('keeps class selectors in sync with multiline HTML classes and attribute selectors', async () => {
         const input = `<style>
             [class^="card-"][class*=" label"].hljs-title { color:red }
